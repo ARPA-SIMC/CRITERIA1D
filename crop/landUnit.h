@@ -1,16 +1,17 @@
 #ifndef LANDUNIT_H
 #define LANDUNIT_H
 
-    #include <QString>
     #include <vector>
     #include <map>
+    #include <string>
+    #include <QString>
 
     class QSqlDatabase;
 
     enum landUseTypeList {LANDUSE_BARESOIL, LANDUSE_FALLOW, LANDUSE_HERBACEOUS, LANDUSE_HORTICULTURAL, LANDUSE_GRASS,
                       LANDUSE_ORCHARD, LANDUSE_FOREST, LANDUSE_URBAN, LANDUSE_ROAD, LANDUSE_WATERBODIES };
 
-    const std::map<std::string, landUseTypeList> MapLandUseFromString = {
+    inline const std::map<std::string, landUseTypeList> MapLandUseFromString = {
         { "BARE", LANDUSE_BARESOIL },
         { "FALLOW", LANDUSE_FALLOW },
         { "HERBACEOUS", LANDUSE_HERBACEOUS },
