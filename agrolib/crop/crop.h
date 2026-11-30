@@ -83,7 +83,7 @@
 
         bool isBareSoil() const { return (type == BARESOIL); }
 
-        double getDailyDegreeIncrease(double tmin, double tmax);
+        double getDailyDegreeIncrease(double tmin, double tmax) const;
 
         void initialize(double latitude, unsigned int nrLayers, double totalSoilDepth, int currentDoy);
         bool needReset(const Crit3DDate &myDate, double latitude, double waterTableDepth);
@@ -111,10 +111,12 @@
 
         double computeTranspiration(const double maxTranspiration, const std::vector<soil::Crit1DLayer>& soilLayers,
                                     double& transpStressOnly, double& transpExcessOnly);
+
+         bool checkParameters(std::string &errorStr) const;
     };
 
 
-    speciesType getCropType(std::string cropType);
+    speciesType getCropType(std::string cropType, bool &isOk);
     std::string getCropTypeString(speciesType cropType);
 
 #endif // CROP_H

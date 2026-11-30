@@ -1041,7 +1041,7 @@ double Crit3DMeteoGrid::computeAggrCellGlocalWeightValue(unsigned row, unsigned 
 
 void Crit3DMeteoGrid::initializeData(Crit3DDate dateIni, Crit3DDate dateFin, bool isHourly, bool isDaily, bool isMonthly)
 {
-    int nrDays = dateIni.daysTo(dateFin) + 1;
+    int nrDays = (int)dateIni.daysTo(dateFin) + 1;
     int nrMonths = (dateFin.year-dateIni.year)*12+dateFin.month-(dateIni.month-1);
 
     for (unsigned row = 0; row < unsigned(gridStructure().header().nrRows); row++)

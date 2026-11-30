@@ -705,12 +705,12 @@ void MainWindow::itemMenuRequested(const QPoint &point)
         {
             if (myObject->type == gisObjectRaster && myRasterObject != nullptr)
             {
-                reverseColorScale(myObject->getRasterPointer()->colorScale);
+                myObject->getRasterPointer()->colorScale.reverse();
                 emit myRasterObject->redrawRequested();
             }
             else if (myObject->type == gisObjectShape && myShapeObject != nullptr)
             {
-                reverseColorScale(myShapeObject->colorScale);
+                myShapeObject->colorScale.reverse();
                 emit myShapeObject->redrawRequested();
             }
         }

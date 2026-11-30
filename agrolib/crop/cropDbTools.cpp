@@ -2,6 +2,9 @@
 #include "commonConstants.h"
 #include "crop.h"
 #include "utilities.h"
+#include "basicMath.h"
+
+#include <cmath>
 
 #include <QString>
 #include <QtSql>
@@ -9,12 +12,19 @@
 
 bool openDbCrop(QSqlDatabase &dbCrop, const QString &dbName, QString &errorStr)
 {
+    // SQLite creates an empty db if the file does not exist
+    if (! QFileInfo::exists(dbName) || ! QFileInfo(dbName).isFile())
+    {
+        errorStr = "Missing crop database: " + dbName;
+        return false;
+    }
+
     dbCrop = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     dbCrop.setDatabaseName(dbName);
 
-    if (!dbCrop.open())
+    if (! dbCrop.open())
     {
-       errorStr = "Connection with database fail";
+       errorStr = "Connection with crop database fail: " + dbName + "\n" + dbCrop.lastError().text();
        return false;
     }
 
@@ -27,50 +37,83 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
     myCrop.clear();
 
     QSqlQuery query(dbCrop);
-    query.prepare("SELECT * FROM crop WHERE id_crop = :idCrop");
-    query.bindValue(":idCrop", idCrop);
-    query.exec();
-    query.last();
-
-    if (! query.isValid())
+    if (! query.prepare("SELECT * FROM crop WHERE id_crop = :idCrop"))
     {
-        if (query.lastError().isValid())
-            errorStr = "Error in reading crop parameters of " + idCrop + "\n" + query.lastError().text();
-        else
-            errorStr = "Missing crop: " + idCrop;
-
+        errorStr = "Error in reading crop parameters of " + idCrop + "\n" + query.lastError().text();
         return false;
     }
 
+    query.bindValue(":idCrop", idCrop);
+
+    if (! query.exec())
+    {
+        errorStr = "Error in reading crop parameters of " + idCrop + "\n" + query.lastError().text();
+        return false;
+    }
+
+    if (! query.next())
+    {
+        errorStr = "Missing crop: " + idCrop;
+        return false;
+    }
+
+    // NULL or invalid values are read as NODATA (getValue), never as 0
+    auto readDouble = [&query](const char* field, double defaultValue = NODATA)
+    {
+        double value;
+        if (! getValue(query.value(field), &value))
+            value = defaultValue;
+        return value;
+    };
+
+    auto readInt = [&query](const char* field, int defaultValue = NODATA)
+    {
+        int value;
+        if (! getValue(query.value(field), &value))
+            value = defaultValue;
+        return value;
+    };
+
+    bool isTypeOk;
+    const QString typeStr = query.value("type").toString();
+
     myCrop.idCrop = idCrop.toStdString();
     myCrop.name = query.value("crop_name").toString().toStdString();
-    myCrop.type = getCropType(query.value("type").toString().toStdString());
-    myCrop.plantCycle = query.value("plant_cycle_max_duration").toInt();
-    getValue(query.value("sowing_doy"), &(myCrop.sowingDoy));
+    myCrop.type = getCropType(typeStr.toStdString(), isTypeOk);
+    if (! isTypeOk)
+    {
+        errorStr = "Wrong crop type: '" + typeStr + "' for crop " + idCrop;
+        return false;
+    }
+
+    myCrop.plantCycle = readInt("plant_cycle_max_duration");
+    myCrop.sowingDoy = readInt("sowing_doy");
 
     // LAI
-    myCrop.LAImax = query.value("lai_max").toDouble();
-    myCrop.LAImin = query.value("lai_min").toDouble();
-    myCrop.LAIcurve_a = query.value("lai_curve_factor_a").toDouble();
-    myCrop.LAIcurve_b = query.value("lai_curve_factor_b").toDouble();
+    myCrop.LAImax = readDouble("lai_max");
+    myCrop.LAImin = readDouble("lai_min");
+    myCrop.LAIcurve_a = readDouble("lai_curve_factor_a");
+    myCrop.LAIcurve_b = readDouble("lai_curve_factor_b");
 
     // THERMAL THRESHOLDS
-    myCrop.thermalThreshold = query.value("thermal_threshold").toDouble();
-    myCrop.upperThermalThreshold = query.value("upper_thermal_threshold").toDouble();
-    myCrop.degreeDaysIncrease = query.value("degree_days_lai_increase").toInt();
-    myCrop.degreeDaysDecrease = query.value("degree_days_lai_decrease").toInt();
-    myCrop.degreeDaysEmergence = query.value("degree_days_emergence").toInt();
+    myCrop.thermalThreshold = readDouble("thermal_threshold");
+    // missing upper threshold: no cut-off (see getDailyDegreeIncrease)
+    myCrop.upperThermalThreshold = readDouble("upper_thermal_threshold");
+    myCrop.degreeDaysIncrease = readDouble("degree_days_lai_increase");
+    myCrop.degreeDaysDecrease = readDouble("degree_days_lai_decrease");
+    // default: emergence at sowing
+    myCrop.degreeDaysEmergence = readDouble("degree_days_emergence", 0);
 
     // ROOT
-    myCrop.roots.rootShape = root::getRootDistributionType(query.value("root_shape").toInt());
-    myCrop.roots.shapeDeformation = query.value("root_shape_deformation").toDouble();
-    myCrop.roots.rootDepthMin = query.value("root_depth_zero").toDouble();
-    myCrop.roots.rootDepthMax = query.value("root_depth_max").toDouble();
+    myCrop.roots.rootShape = root::getRootDistributionType(readInt("root_shape"));
+    // default: 0 (as before: cardioid is clamped to 1)
+    myCrop.roots.shapeDeformation = readDouble("root_shape_deformation", 0);
+    myCrop.roots.rootDepthMin = readDouble("root_depth_zero");
+    myCrop.roots.rootDepthMax = readDouble("root_depth_max");
 
     if (fieldExists(query, "roots_additional_cohesion"))
     {
-        if (! getValue(query.value("roots_additional_cohesion"), &(myCrop.roots.rootsAdditionalCohesion)))
-            myCrop.roots.rootsAdditionalCohesion = 0;
+        myCrop.roots.rootsAdditionalCohesion = readDouble("roots_additional_cohesion", 0);
     }
     else
     {
@@ -78,29 +121,17 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
         myCrop.roots.rootsAdditionalCohesion = 0;
     }
 
-    getValue(query.value("degree_days_root_increase"), &(myCrop.roots.degreeDaysRootGrowth));
-    if (myCrop.roots.degreeDaysRootGrowth == NODATA)
+    myCrop.roots.degreeDaysRootGrowth = readInt("degree_days_root_increase");
+    if (myCrop.roots.degreeDaysRootGrowth == NODATA && ! isEqual(myCrop.degreeDaysIncrease, NODATA))
     {
-        myCrop.roots.degreeDaysRootGrowth = myCrop.degreeDaysIncrease;
+        myCrop.roots.degreeDaysRootGrowth = int(std::round(myCrop.degreeDaysIncrease));
     }
 
     // WATER NEEDS
-    myCrop.kcMax = query.value("kc_max").toDouble();
-
-    if (! getValue(query.value("psi_leaf"), &(myCrop.psiLeaf)))
-    {
-        // default
-        myCrop.psiLeaf = 16000;          // [cm]
-    }
-
-    myCrop.stressTolerance = query.value("stress_tolerance").toDouble();
-
-    // fraction of Readily Available Water
-    if (! getValue(query.value("raw_fraction"), &(myCrop.fRAW)))
-    {
-        // default
-        myCrop.fRAW = 0.6;
-    }
+    myCrop.kcMax = readDouble("kc_max");
+    myCrop.psiLeaf = readInt("psi_leaf", 16000);                // [cm]
+    myCrop.stressTolerance = readDouble("stress_tolerance", 0);
+    myCrop.fRAW = readDouble("raw_fraction", 0.6);              // fraction of Readily Available Water
 
     // IRRIGATION
     getValue(query.value("irrigation_shift"), &(myCrop.irrigationShift));
@@ -109,24 +140,21 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
     getValue(query.value("doy_start_irrigation"), &(myCrop.doyStartIrrigation));
     getValue(query.value("doy_end_irrigation"), &(myCrop.doyEndIrrigation));
 
-    // irrigation volume [mm day-1]
-    if (! getValue(query.value("irrigation_volume"), &(myCrop.irrigationVolume)))
-    {
-        // default: no irrigation
-        myCrop.irrigationVolume = 0;
-    }
+    // irrigation volume [mm day-1] default: no irrigation
+    myCrop.irrigationVolume = readDouble("irrigation_volume", 0);
 
     // LAI grass
-    if (! getValue(query.value("lai_grass"), &(myCrop.LAIgrass)))
-    {
-        myCrop.LAIgrass = 0;
-    }
+    myCrop.LAIgrass = readDouble("lai_grass", 0);
 
-    // max surface puddle [mm]
-    if (! getValue(query.value("max_height_surface_puddle"), &(myCrop.maxSurfacePuddle)))
+    // max surface puddle [mm] default: 5 mm
+    myCrop.maxSurfacePuddle = readDouble("max_height_surface_puddle", 5);
+
+    // check
+    std::string checkError;
+    if (! myCrop.checkParameters(checkError))
     {
-        // default: 5 mm
-        myCrop.maxSurfacePuddle = 5;
+        errorStr = "Wrong parameters for crop " + idCrop + ": " + QString::fromStdString(checkError);
+        return false;
     }
 
     return true;
@@ -155,6 +183,10 @@ bool deleteCropData(QSqlDatabase &dbCrop, const QString &cropName, QString& erro
 }
 
 
+// SQL NULL (an empty string would be stored as TEXT '')
+static const QVariant NULL_VALUE = QVariant();
+
+
 bool updateCropLAIparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, QString &errorStr)
 {
     QSqlQuery qry(dbCrop);
@@ -166,18 +198,19 @@ bool updateCropLAIparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, QString 
 
     if (myCrop.isBareSoil())
     {
-        qry.bindValue(":sowing_doy", "");
-        qry.bindValue(":max_cycle", "");
-        qry.bindValue(":lai_grass", "");
-        qry.bindValue(":lai_min", "");
-        qry.bindValue(":lai_max", "");
-        qry.bindValue(":thermal_threshold", "");
-        qry.bindValue(":upper_thermal_threshold", "");
-        qry.bindValue(":degree_days_lai_increase", "");
-        qry.bindValue(":degree_days_lai_decrease", "");
-        qry.bindValue(":lai_curve_factor_a", "");
-        qry.bindValue(":lai_curve_factor_b", "");
-        qry.bindValue(":kc_max", "");
+        qry.bindValue(":sowing_doy", NULL_VALUE);
+        qry.bindValue(":max_cycle", NULL_VALUE);
+        qry.bindValue(":lai_grass", NULL_VALUE);
+        qry.bindValue(":degree_days_emergence", NULL_VALUE);
+        qry.bindValue(":lai_min", NULL_VALUE);
+        qry.bindValue(":lai_max", NULL_VALUE);
+        qry.bindValue(":thermal_threshold", NULL_VALUE);
+        qry.bindValue(":upper_thermal_threshold", NULL_VALUE);
+        qry.bindValue(":degree_days_lai_increase", NULL_VALUE);
+        qry.bindValue(":degree_days_lai_decrease", NULL_VALUE);
+        qry.bindValue(":lai_curve_factor_a", NULL_VALUE);
+        qry.bindValue(":lai_curve_factor_b", NULL_VALUE);
+        qry.bindValue(":kc_max", NULL_VALUE);
     }
     else
     {
@@ -188,36 +221,43 @@ bool updateCropLAIparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, QString 
         }
         else
         {
-            qry.bindValue(":sowing_doy", "");
+            qry.bindValue(":sowing_doy", NULL_VALUE);
             qry.bindValue(":max_cycle", 365);
         }
 
-        if (myCrop.LAIgrass != NODATA)
+        if (! isEqual(myCrop.LAIgrass, NODATA))
         {
             qry.bindValue(":lai_grass", myCrop.LAIgrass);
         }
         else
         {
-            qry.bindValue(":lai_grass", "");
+            qry.bindValue(":lai_grass", NULL_VALUE);
         }
 
-        if (myCrop.degreeDaysEmergence != 0 && myCrop.degreeDaysEmergence != NODATA)
+        if (myCrop.degreeDaysEmergence != 0 && ! isEqual(myCrop.degreeDaysEmergence, NODATA))
         {
             qry.bindValue(":degree_days_emergence", myCrop.degreeDaysEmergence);
         }
         else
         {
-            qry.bindValue(":degree_days_emergence", "");
+            qry.bindValue(":degree_days_emergence", NULL_VALUE);
         }
 
         qry.bindValue(":lai_min", myCrop.LAImin);
         qry.bindValue(":lai_max", myCrop.LAImax);
 
         qry.bindValue(":thermal_threshold", myCrop.thermalThreshold);
-        qry.bindValue(":upper_thermal_threshold", myCrop.upperThermalThreshold);
+        if (! isEqual(myCrop.upperThermalThreshold, NODATA))
+            qry.bindValue(":upper_thermal_threshold", myCrop.upperThermalThreshold);
+        else
+            qry.bindValue(":upper_thermal_threshold", NULL_VALUE);
 
         qry.bindValue(":degree_days_lai_increase", myCrop.degreeDaysIncrease);
-        qry.bindValue(":degree_days_lai_decrease", myCrop.degreeDaysDecrease);
+
+        if (!isEqual(myCrop.degreeDaysDecrease, NODATA))
+            qry.bindValue(":degree_days_lai_decrease", myCrop.degreeDaysDecrease);
+        else
+            qry.bindValue(":degree_days_lai_decrease", NULL_VALUE);
 
         qry.bindValue(":lai_curve_factor_a", myCrop.LAIcurve_a);
         qry.bindValue(":lai_curve_factor_b", myCrop.LAIcurve_b);
@@ -248,11 +288,11 @@ bool updateCropRootparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, QString
 
     if (myCrop.isBareSoil())
     {
-        qry.bindValue(":root_shape", "");
-        qry.bindValue(":root_depth_zero", "");
-        qry.bindValue(":root_depth_max", "");
-        qry.bindValue(":root_shape_deformation", "");
-        qry.bindValue(":degree_days_root_increase", "");
+        qry.bindValue(":root_shape", NULL_VALUE);
+        qry.bindValue(":root_depth_zero", NULL_VALUE);
+        qry.bindValue(":root_depth_max", NULL_VALUE);
+        qry.bindValue(":root_shape_deformation", NULL_VALUE);
+        qry.bindValue(":degree_days_root_increase", NULL_VALUE);
     }
     else
     {
@@ -261,13 +301,13 @@ bool updateCropRootparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, QString
         qry.bindValue(":root_depth_max", myCrop.roots.rootDepthMax);
         qry.bindValue(":root_shape_deformation", myCrop.roots.shapeDeformation);
 
-        if (myCrop.roots.degreeDaysRootGrowth != NODATA)
+        if (myCrop.roots.degreeDaysRootGrowth != int(NODATA))
         {
             qry.bindValue(":degree_days_root_increase", myCrop.roots.degreeDaysRootGrowth);
         }
         else
         {
-            qry.bindValue(":degree_days_root_increase", "");
+            qry.bindValue(":degree_days_root_increase", NULL_VALUE);
         }
     }
 
@@ -292,12 +332,12 @@ bool updateCropIrrigationparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, Q
                  "psi_leaf = :psi_leaf, raw_fraction = :raw_fraction, stress_tolerance = :stress_tolerance"
                  " WHERE id_crop = :id_crop");
 
-    if (myCrop.irrigationVolume == 0 || myCrop.isBareSoil())
+    if (myCrop.irrigationVolume <= 0 || isEqual(myCrop.irrigationVolume, NODATA) || myCrop.isBareSoil())
     {
-        qry.bindValue(":irrigation_shift", "");
+        qry.bindValue(":irrigation_shift", NULL_VALUE);
         qry.bindValue(":irrigation_volume", 0);
-        qry.bindValue(":degree_days_start_irrigation", "");
-        qry.bindValue(":degree_days_end_irrigation", "");
+        qry.bindValue(":degree_days_start_irrigation", NULL_VALUE);
+        qry.bindValue(":degree_days_end_irrigation", NULL_VALUE);
     }
     else
     {
@@ -309,9 +349,9 @@ bool updateCropIrrigationparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, Q
 
     if (myCrop.isBareSoil() )
     {
-        qry.bindValue(":psi_leaf", "");
-        qry.bindValue(":raw_fraction", "");
-        qry.bindValue(":stress_tolerance", "");
+        qry.bindValue(":psi_leaf", NULL_VALUE);
+        qry.bindValue(":raw_fraction", NULL_VALUE);
+        qry.bindValue(":stress_tolerance", NULL_VALUE);
     }
     else
     {

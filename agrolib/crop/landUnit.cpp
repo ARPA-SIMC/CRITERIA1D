@@ -54,11 +54,15 @@ bool loadLandUnitList(const QSqlDatabase &dbCrop, std::vector<Crit3DLandUnit> &l
         auto search = MapLandUseFromString.find(landUnitList[i].idLandUse.toStdString());
         if (search != MapLandUseFromString.end())
         {
-            landUnitList[i].landUseType = MapLandUseFromString.at(landUnitList[i].idLandUse.toStdString());
+            landUnitList[i].landUseType = search->second;
         }
         else
         {
-            errorStr = QString("%1 is not a valid landUse type" ).arg(landUnitList[i].idLandUse);
+            // warning (not blocking): keep all messages, not only the last one
+            if (! errorStr.isEmpty())
+                errorStr += "\n";
+            errorStr += QString("%1 is not a valid landUse type (unit %2): FALLOW is used")
+                            .arg(landUnitList[i].idLandUse).arg(landUnitList[i].id);
             landUnitList[i].landUseType = LANDUSE_FALLOW;
         }
 
@@ -67,7 +71,7 @@ bool loadLandUnitList(const QSqlDatabase &dbCrop, std::vector<Crit3DLandUnit> &l
 
         i++;
     }
-    while( query.next() );
+    while(query.next());
 
     return true;
 }

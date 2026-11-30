@@ -28,10 +28,11 @@
 */
 
 
-#include <stdio.h>
-#include <math.h>
-#include <stdlib.h>
+#include <cstdio>
+#include <cmath>
+#include <cstdlib>
 #include <algorithm>
+#include <cctype>
 
 #include "crit3dDate.h"
 #include "commonConstants.h"
@@ -50,6 +51,7 @@ Crit3DCrop::Crit3DCrop()
 void Crit3DCrop::clear()
 {
     idCrop = "";
+    name = "";
     type = BARESOIL;
 
     roots.clear();
@@ -154,13 +156,18 @@ void Crit3DCrop::initialize(double latitude, unsigned int nrLayers, double total
 }
 
 
-double Crit3DCrop::getDailyDegreeIncrease(double tmin, double tmax)
+double Crit3DCrop::getDailyDegreeIncrease(double tmin, double tmax) const
 {
     if (isEqual(tmin, NODATA) || isEqual(tmax, NODATA))
         return NODATA;
 
-    const double tminEff = std::min(tmin, upperThermalThreshold);
-    const double tmaxEff = std::min(tmax, upperThermalThreshold);
+    double tminEff = tmin;
+    double tmaxEff = tmax;
+    if (! isEqual(upperThermalThreshold, NODATA))
+    {
+        tminEff = std::min(tmin, upperThermalThreshold);
+        tmaxEff = std::min(tmax, upperThermalThreshold);
+    }
 
     const double tmed = (tminEff + tmaxEff) * 0.5;
 
@@ -202,7 +209,8 @@ double Crit3DCrop::computeSimpleLAI(double myDegreeDays, double latitude, int cu
             else                // south
             {
                 doyStartSenescence = 120;
-                isLeafFall = ((currentDoy >= doyStartSenescence) && (currentDoy < 182));
+                // <= 182: includes 30 June in leap years (reset is on 1 July, see needReset)
+                isLeafFall = ((currentDoy >= doyStartSenescence) && (currentDoy <= 182));
             }
 
             if (isLeafFall)
@@ -279,7 +287,7 @@ bool Crit3DCrop::updateLAI(double latitude, unsigned int nrLayers, int currentDo
             if (latitude > 0)
                 isLeafFall = (currentDoy >= doyStartSenescence);                        // north
             else
-                isLeafFall = (currentDoy >= doyStartSenescence && currentDoy < 182);    // south
+                isLeafFall = (currentDoy >= doyStartSenescence && currentDoy <= 182);   // south (182 = 30 June in leap years)
 
             if (isLeafFall)
             {
@@ -393,7 +401,8 @@ bool Crit3DCrop::needReset(const Crit3DDate& myDate, double latitude, double wat
         if (isLiving)
         {
             // living crop: check end of crop cycle
-            const double cycleTotalDD = degreeDaysEmergence + degreeDaysIncrease + degreeDaysDecrease;
+            const double ddDecrease = isEqual(degreeDaysDecrease, NODATA) ? 0.0 : degreeDaysDecrease;
+            const double cycleTotalDD = degreeDaysEmergence + degreeDaysIncrease + ddDecrease;
 
             if ((degreeDays >= cycleTotalDD) || (getDaysFromSowing(currentDoy) > plantCycle))
             {
@@ -443,11 +452,10 @@ bool Crit3DCrop::needReset(const Crit3DDate& myDate, double latitude, double wat
 // TODO: smart start (using meteo settings)
 void Crit3DCrop::resetCrop(unsigned int nrLayers)
 {
-    // roots
+    // initialize roots
     if (! isBareSoil() && ! isRootStatic())
     {
-        for (unsigned int i = 0; i < nrLayers; i++)
-            roots.rootDensity[i] = 0;
+        roots.rootDensity.assign(nrLayers, 0.0);
     }
 
     if (isSowingCrop())
@@ -456,6 +464,12 @@ void Crit3DCrop::resetCrop(unsigned int nrLayers)
     if (isLiving)
     {
         degreeDays = 0;
+
+        if (!isBareSoil() && !isRootStatic())
+        {
+            roots.currentRootLength = 0.0;
+            roots.rootDepth = roots.rootDepthMin;
+        }
 
         LAI = LAImin;
         LAIpreviousDay = LAImin;
@@ -772,7 +786,8 @@ double Crit3DCrop::getCropWaterDeficit(const std::vector<soil::Crit1DLayer> &soi
 /*!
  * \brief computeTranspiration
  * \return total transpiration and layerTranspiration vector [mm]
- * or percentage of water stress (if returnWaterStress = true)
+ * \return transpStressOnly [mm] transpiration with only scarcity stress
+ * \return transpExcessOnly [mm] transpiration with only surplus stress
  */
 double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std::vector<soil::Crit1DLayer> &soilLayers,
                                         double& transpStressOnly, double& transpExcessOnly)
@@ -814,7 +829,12 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
     for (int i = roots.firstRootLayer; i <= roots.lastRootLayer; ++i)
     {
         if (soilLayers[i].horizonPtr == nullptr)
+        {
+            // no transpiration and excluded from redistribution
+            isLayerStressed[i] = true;
             continue;
+        }
+
         const auto& horizon = *(soilLayers[i].horizonPtr);
 
         // [mm]
@@ -832,9 +852,15 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
         // =====================
         if ((soilLayers[i].waterContent - waterSurplusThreshold) > EPSILON)
         {
-            layerTranspiration[i] = maxTranspiration * roots.rootDensity[i] *
-                                    ((soilLayers[i].SAT - soilLayers[i].waterContent)
-                                     / (soilLayers[i].SAT - waterSurplusThreshold));
+            // denominator is zero for water surplus resistant crops (WSS = 0)
+            const double surplusRange = soilLayers[i].SAT - waterSurplusThreshold;
+            double ratio = 0.0;
+            if (surplusRange > EPSILON)
+                ratio = std::clamp((soilLayers[i].SAT - soilLayers[i].waterContent) / surplusRange, 0.0, 1.0);
+            else if (isWaterSurplusResistant())
+                ratio = 1.0;
+
+            layerTranspiration[i] = maxTranspiration * roots.rootDensity[i] * ratio;
 
             transpExcessOnly += layerTranspiration[i];
             transpStressOnly += maxTranspiration * roots.rootDensity[i];
@@ -846,8 +872,9 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
         // =====================
         else if (soilLayers[i].waterContent < waterScarcityThreshold)
         {
-            if (soilLayers[i].waterContent <= cropWP)
+            if (soilLayers[i].waterContent <= cropWP || (waterScarcityThreshold - cropWP) < EPSILON)
             {
+                // wilting point
                 layerTranspiration[i] = 0;
             }
             else
@@ -913,10 +940,13 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
 }
 
 
-speciesType getCropType(std::string cropType)
+speciesType getCropType(std::string cropType, bool &isOk)
 {
+    isOk = true;
+
     // lower case
-    std::transform(cropType.begin(), cropType.end(), cropType.begin(), ::tolower);
+    std::transform(cropType.begin(), cropType.end(), cropType.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
     if (cropType == "herbaceous")
         return HERBACEOUS_ANNUAL;
@@ -934,8 +964,10 @@ speciesType getCropType(std::string cropType)
         return TREE;
     else if (cropType == "bare" || cropType == "bare_soil")
         return BARESOIL;
-    else
-        return BARESOIL;
+
+    // type not valid
+    isOk = false;
+    return BARESOIL;
 }
 
 
@@ -962,5 +994,78 @@ std::string getCropTypeString(speciesType cropType)
     }
 
     return "No crop type";
+}
+
+
+/*!
+ * \brief checkParameters
+ * check consistency of crop parameters (after loading from db)
+ * \return false if a parameter is missing or out of range, errorStr describes all problems
+ */
+bool Crit3DCrop::checkParameters(std::string &errorStr) const
+{
+    errorStr.clear();
+
+    if (isBareSoil())
+        return true;
+
+    auto addError = [&errorStr](const std::string &msg)
+    {
+        if (! errorStr.empty())
+            errorStr += "; ";
+        errorStr += msg;
+    };
+
+    auto isMissing = [](double value) { return isEqual(value, NODATA); };
+
+    // LAI
+    if (isMissing(LAImin) || isMissing(LAImax))
+        addError("missing lai_min or lai_max");
+    else if (LAImin < 0 || LAImax < LAImin)
+        addError("lai_min and lai_max must satisfy 0 <= lai_min <= lai_max");
+
+    if (isMissing(LAIcurve_a) || isMissing(LAIcurve_b))
+        addError("missing lai_curve_factor_a or lai_curve_factor_b");
+
+    // thermal parameters
+    if (isMissing(thermalThreshold))
+        addError("missing thermal_threshold");
+    else if (! isMissing(upperThermalThreshold) && upperThermalThreshold <= thermalThreshold)
+        addError("upper_thermal_threshold must be greater than thermal_threshold");
+
+    if (isMissing(degreeDaysIncrease) || degreeDaysIncrease <= 0)
+        addError("degree_days_lai_increase must be > 0");
+
+    // degree_days_lai_decrease may be missing (getLAICriteria uses max(value, 1))
+    if (! isMissing(degreeDaysDecrease) && degreeDaysDecrease < 0)
+        addError("degree_days_lai_decrease must be >= 0");
+
+    // sowing crops
+    if (isSowingCrop())
+    {
+        if (sowingDoy == NODATA || (sowingDoy < 1) || sowingDoy > 366)
+            addError("sowing_doy must be in [1, 366]");
+
+        if (plantCycle == NODATA || plantCycle <= 0)
+            addError("plant_cycle_max_duration must be > 0");
+    }
+
+    // roots
+    if (isMissing(roots.rootDepthMin) || isMissing(roots.rootDepthMax))
+        addError("missing root_depth_zero or root_depth_max");
+    else if (roots.rootDepthMin < 0 || roots.rootDepthMax <= roots.rootDepthMin)
+        addError("root depths must satisfy 0 <= root_depth_zero < root_depth_max");
+
+    // water needs
+    if (isMissing(kcMax) || kcMax <= 0)
+        addError("kc_max must be > 0");
+
+    if (fRAW < 0 || (fRAW > 1))
+        addError("raw_fraction must be in [0, 1]");
+
+    if (psiLeaf <= 0)
+        addError("psi_leaf must be > 0");
+
+    return errorStr.empty();
 }
 
