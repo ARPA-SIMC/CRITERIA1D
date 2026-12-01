@@ -39,7 +39,7 @@ win32:{
 
 INCLUDEPATH +=  ../../agrolib/crit3dDate ../../agrolib/mathFunctions ../../agrolib/gis  \
                 ../../agrolib/meteo ../../agrolib/dbMeteoGrid ../../agrolib/utilities ../../agrolib/waterTable \
-                ../../agrolib/soil ../../agrolib/crop ../../agrolib/qcustomplot ../../agrolib/commonDialogs \
+                ../../agrolib/soil ../../agrolib/crop ../../agrolib/cropDb ../../agrolib/qcustomplot ../../agrolib/commonDialogs \
                 ../../agrolib/commonChartElements ../../agrolib/meteoWidget ../../agrolib/soilWidget \
                 ../../src/carbonNitrogen  ../../src/criteria1DModel ../../src/criteria1DWidget
 
@@ -53,8 +53,9 @@ CONFIG(debug, debug|release) {
     LIBS += -L../../agrolib/commonChartElements/debug -lcommonChartElements
     LIBS += -L../../agrolib/qcustomplot/debug -lqcustomplot
     LIBS += -L../../agrolib/dbMeteoGrid/debug -ldbMeteoGrid
-    LIBS += -L../../agrolib/crop/debug -lcrop
+    LIBS += -L../../agrolib/cropDb/debug -lcropDb
     LIBS += -L../../agrolib/utilities/debug -lutilities
+    LIBS += -L../../agrolib/crop/debug -lcrop
     LIBS += -L../../src/carbonNitrogen/debug -lcarbonNitrogen
     LIBS += -L../../agrolib/soil/debug -lsoil
     LIBS += -L../../agrolib/meteo/debug -lmeteo
@@ -73,8 +74,9 @@ CONFIG(debug, debug|release) {
     LIBS += -L../../agrolib/commonChartElements/release -lcommonChartElements
     LIBS += -L../../agrolib/qcustomplot/release -lqcustomplot
     LIBS += -L../../agrolib/dbMeteoGrid/release -ldbMeteoGrid
-    LIBS += -L../../agrolib/crop/release -lcrop
+    LIBS += -L../../agrolib/cropDb/release -lcropDb
     LIBS += -L../../agrolib/utilities/release -lutilities
+    LIBS += -L../../agrolib/crop/release -lcrop
     LIBS += -L../../src/carbonNitrogen/release -lcarbonNitrogen
     LIBS += -L../../agrolib/soil/release -lsoil
     LIBS += -L../../agrolib/meteo/release -lmeteo

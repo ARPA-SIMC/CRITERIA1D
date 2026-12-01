@@ -1028,7 +1028,7 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
             }
 
             const Crit3DDate date = getCrit3DDate(myDate);
-            if (meteoPoint.obsDataD[0].date.daysTo(date) < meteoPoint.obsDataD.size())
+            if (meteoPoint.obsDataD[0].date.daysTo(date) < (int)meteoPoint.obsDataD.size())
             {
                 meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMin, float(tmin));
                 meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMax, float(tmax));

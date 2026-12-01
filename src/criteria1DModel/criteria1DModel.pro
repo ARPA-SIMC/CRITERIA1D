@@ -33,7 +33,7 @@ win32:{
 }
 
 INCLUDEPATH +=  ../../agrolib/crit3dDate ../../agrolib/mathFunctions ../../agrolib/gis ../../agrolib/meteo \
-                ../../agrolib/dbMeteoGrid ../../agrolib/soil ../../agrolib/crop ../../agrolib/utilities \
+                ../../agrolib/dbMeteoGrid ../../agrolib/soil ../../agrolib/crop ../../agrolib/cropDb ../../agrolib/utilities \
                 ../../agrolib/waterTable ../../agrolib/soilFluxes3D ../carbonNitrogen
 
 HEADERS += \

@@ -2155,13 +2155,19 @@ bool Criteria1DWidget::checkCropIsChanged()
             return _isCropChanged;
         }
     }
+
     // LAI
-    if (myCropFromDB.LAImin != LAIminValue->value() || myCropFromDB.LAImax != LAImaxValue->value())
+    if (myCropFromDB.LAImin != LAIminValue->value() && !(isEqual(myCropFromDB.LAImin, NODATA) && LAIminValue->value() == 0))
     {
         _isCropChanged = true;
         return _isCropChanged;
-
     }
+    if ( myCropFromDB.LAImax != LAImaxValue->value() && !(isEqual(myCropFromDB.LAImax, NODATA) && LAImaxValue->value() == 0))
+    {
+        _isCropChanged = true;
+        return _isCropChanged;
+    }
+
     if (myCropFromDB.type == TREE && myCropFromDB.LAIgrass != QLocale().toDouble(LAIgrassValue->text()))
     {
         _isCropChanged = true;

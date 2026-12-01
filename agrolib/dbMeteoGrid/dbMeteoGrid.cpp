@@ -3519,7 +3519,8 @@ bool Crit3DMeteoGridDbHandler::saveCellCurrentGridDaily(QString &errorStr, const
         if (value == NODATA)
             valueStr = "NULL";
 
-        statement = QString("REPLACE INTO `%1` VALUES ('%2','%3',%4)").arg(tableD).arg(myDate.toString("yyyy-MM-dd")).arg(varCode).arg(valueStr);
+        statement = QString("REPLACE INTO `%1` VALUES ('%2','%3',%4)")
+                        .arg(tableD, myDate.toString("yyyy-MM-dd")).arg(varCode).arg(valueStr);
 
         if(! qry.exec(statement))
         {
