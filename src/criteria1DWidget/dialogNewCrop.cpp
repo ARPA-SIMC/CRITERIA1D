@@ -20,20 +20,25 @@ DialogNewCrop::DialogNewCrop(QSqlDatabase *dbCrop, Crit3DCrop *newCrop)
     QLabel *typeCropLabel = new QLabel(tr("Select crop type: "));
     QComboBox* typeCropComboBox = new QComboBox();
 
-    for (int i=0; i < NR_CROP_SPECIES; i++)
+    for (speciesType type : ALL_CROP_SPECIES)
     {
-        speciesType type = (speciesType) i;
         typeCropComboBox->addItem(QString::fromStdString(getCropTypeString(type)));
     }
 
     QString cropType = typeCropComboBox->currentText();
-    newCrop->type = getCropType(cropType.toStdString());
+    bool isOk;
+    newCrop->type = getCropType(cropType.toStdString(), isOk);
+    if (! isOk)
+    {
+        QMessageBox::warning(this, "Error in crop type", "Wrong grop type: " + cropType);
+        return;
+    }
 
     QList<QString> cropList;
     QString errorStr;
     if (! getCropListFromType(*dbCrop, cropType, cropList, errorStr))
     {
-        QMessageBox::information(this, "Error in reading crop list", errorStr);
+        QMessageBox::warning(this, "Error in reading crop list", errorStr);
         return;
     }
 
@@ -104,7 +109,13 @@ DialogNewCrop::DialogNewCrop(QSqlDatabase *dbCrop, Crit3DCrop *newCrop)
 
 void DialogNewCrop::on_actionChooseType(QString cropType)
 {
-    newCrop->type = getCropType(cropType.toStdString());
+    bool isOk;
+    newCrop->type = getCropType(cropType.toStdString(), isOk);
+    if (! isOk)
+    {
+        QMessageBox::warning(this, "Wrong crop type", "Wrong crop type: " + cropType);
+        return;
+    }
 
     if (newCrop->isSowingCrop())
     {
@@ -129,7 +140,7 @@ void DialogNewCrop::on_actionChooseType(QString cropType)
     QString errorStr;
     if (! getCropListFromType(*dbCrop, cropType, cropList, errorStr))
     {
-        QMessageBox::information(this, "Error in reading crop list", errorStr);
+        QMessageBox::warning(this, "Error in reading crop list", errorStr);
         return;
     }
 

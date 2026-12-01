@@ -1850,11 +1850,13 @@ void Criteria1DWidget::on_actionUpdate()
 bool Criteria1DWidget::updateCrop()
 {
     if (myProject.myCase.crop.idCrop.empty())
-    {
         return false;
-    }
 
-    myProject.myCase.crop.type = getCropType(cropTypeValue->text().toStdString());
+    bool isOk;
+    myProject.myCase.crop.type = getCropType(cropTypeValue->text().toStdString(), isOk);
+    if (! isOk)
+        return false;
+
     // sowing
     if (cropSowing.isVisible())
     {
