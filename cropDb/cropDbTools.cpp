@@ -1,10 +1,9 @@
-#include "cropDbTools.h"
 #include "commonConstants.h"
 #include "crop.h"
 #include "utilities.h"
 #include "basicMath.h"
-
-#include <cmath>
+#include "landUnit.h"
+#include "cropDbTools.h"
 
 #include <QString>
 #include <QtSql>
@@ -106,8 +105,8 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
 
     // ROOT
     myCrop.roots.rootShape = root::getRootDistributionType(readInt("root_shape"));
-    // default: 0 (as before: cardioid is clamped to 1)
-    myCrop.roots.shapeDeformation = readDouble("root_shape_deformation", 0);
+    // default: 1
+    myCrop.roots.shapeDeformation = readDouble("root_shape_deformation", 1);
     myCrop.roots.rootDepthMin = readDouble("root_depth_zero");
     myCrop.roots.rootDepthMax = readDouble("root_depth_max");
 
@@ -334,17 +333,29 @@ bool updateCropIrrigationparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, Q
 
     if (myCrop.irrigationVolume <= 0 || isEqual(myCrop.irrigationVolume, NODATA) || myCrop.isBareSoil())
     {
-        qry.bindValue(":irrigation_shift", NULL_VALUE);
         qry.bindValue(":irrigation_volume", 0);
+        qry.bindValue(":irrigation_shift", NULL_VALUE);
         qry.bindValue(":degree_days_start_irrigation", NULL_VALUE);
         qry.bindValue(":degree_days_end_irrigation", NULL_VALUE);
     }
     else
     {
-        qry.bindValue(":irrigation_shift", myCrop.irrigationShift);
         qry.bindValue(":irrigation_volume", myCrop.irrigationVolume);
-        qry.bindValue(":degree_days_start_irrigation", myCrop.degreeDaysStartIrrigation);
-        qry.bindValue(":degree_days_end_irrigation", myCrop.degreeDaysEndIrrigation);
+
+        if (myCrop.irrigationShift != NODATA)
+            qry.bindValue(":irrigation_shift", myCrop.irrigationShift);
+        else
+            qry.bindValue(":irrigation_shift", NULL_VALUE);
+
+        if (myCrop.degreeDaysStartIrrigation != NODATA)
+            qry.bindValue(":degree_days_start_irrigation", myCrop.degreeDaysStartIrrigation);
+        else
+            qry.bindValue(":degree_days_start_irrigation", NULL_VALUE);
+
+        if (myCrop.degreeDaysEndIrrigation != NODATA)
+            qry.bindValue(":degree_days_end_irrigation", myCrop.degreeDaysEndIrrigation);
+        else
+            qry.bindValue(":degree_days_end_irrigation", NULL_VALUE);
     }
 
     if (myCrop.isBareSoil() )
@@ -365,6 +376,65 @@ bool updateCropIrrigationparam(QSqlDatabase &dbCrop, const Crit3DCrop &myCrop, Q
     if( !qry.exec() )
     {
         errorStr = qry.lastError().text();
+        return false;
+    }
+
+    return true;
+}
+
+
+bool loadLandUnitList(const QSqlDatabase &dbCrop, std::vector<Crit3DLandUnit> &landUnitList, QString &errorStr)
+{
+    landUnitList.clear();
+    errorStr.clear();
+
+    QSqlQuery query(dbCrop);
+    query.setForwardOnly(true);
+
+    if (! query.exec("SELECT * FROM land_units"))
+    {
+        errorStr = query.lastError().text();
+        return false;
+    }
+
+    while (query.next())
+    {
+        Crit3DLandUnit unit;
+        unit.id = query.value("id_unit").toInt();
+        unit.name = query.value("name").toString().toStdString();
+        unit.description = query.value("description").toString().toStdString();
+        unit.idCrop = query.value("id_crop").toString().toStdString();
+        unit.idLandUse = query.value("id_landuse").toString().toUpper().toStdString();
+
+        auto search = MapLandUseFromString.find(unit.idLandUse);
+        if (search != MapLandUseFromString.end())
+        {
+            unit.landUseType = search->second;
+        }
+        else
+        {
+            if (! errorStr.isEmpty())
+                errorStr += "\n";
+
+            errorStr += QString("%1 is not a valid landUse type (unit %2): FALLOW is used")
+                            .arg(QString::fromStdString(unit.idLandUse)).arg(unit.id);
+
+            unit.landUseType = LANDUSE_FALLOW;
+        }
+
+        double value;
+        if (getValue(query.value("roughness"), &value) && value > 0.0)
+            unit.roughness = value;
+
+        if (getValue(query.value("pond"), &value) && value >= 0.0)
+            unit.pond = value;
+
+        landUnitList.push_back(std::move(unit));
+    }
+
+    if (landUnitList.empty())
+    {
+        errorStr = "the table land_units is empty";
         return false;
     }
 

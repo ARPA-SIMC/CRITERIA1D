@@ -1,6 +1,6 @@
-#include "cropDbQuery.h"
 #include "commonConstants.h"
 #include "utilities.h"
+#include "cropDbQuery.h"
 
 #include <QtSql>
 
