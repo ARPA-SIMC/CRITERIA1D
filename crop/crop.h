@@ -1,18 +1,15 @@
 #ifndef CROP_H
 #define CROP_H
 
-    #ifndef _STRING_
-        #include <string>
-    #endif
-    #ifndef CRIT3DDATE_H
-        #include "crit3dDate.h"
-    #endif
-    #ifndef ROOT_H
-        #include "root.h"
-    #endif
+    #include <string>
+    #include <array>
+    #include "crit3dDate.h"
+    #include "root.h"
 
     enum speciesType {HERBACEOUS_ANNUAL, HERBACEOUS_PERENNIAL, HORTICULTURAL, GRASS, TREE, FALLOW, FALLOW_ANNUAL, BARESOIL};
-    #define NR_CROP_SPECIES 8
+
+    inline constexpr std::array<speciesType, 8> ALL_CROP_SPECIES = {
+        HERBACEOUS_ANNUAL, HERBACEOUS_PERENNIAL, HORTICULTURAL, GRASS, TREE, FALLOW, FALLOW_ANNUAL, BARESOIL};
 
     /*!
      * \brief The Crit3DCrop class
