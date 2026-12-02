@@ -232,8 +232,8 @@
         };
 
 
-        int getUSDATextureClass(Crit3DTexture texture);
-        int getNLTextureClass(Crit3DTexture texture);
+        int getUSDATextureClass(const Crit3DTexture &texture);
+        int getNLTextureClass(const Crit3DTexture &texture);
         int getUSDATextureClass(double sand, double silt, double clay);
         int getNLTextureClass(double sand, double silt, double clay);
 

@@ -257,7 +257,7 @@ namespace soil
     }
 
 
-    int getUSDATextureClass(Crit3DTexture texture)
+    int getUSDATextureClass(const Crit3DTexture &texture)
     {
         return getUSDATextureClass(texture.sand, texture.silt, texture.clay);
     }
@@ -328,7 +328,7 @@ namespace soil
     }
 
 
-    int getNLTextureClass(Crit3DTexture texture)
+    int getNLTextureClass(const Crit3DTexture &texture)
     {
         return getNLTextureClass(texture.sand, texture.silt, texture.clay);
     }
@@ -365,13 +365,12 @@ namespace soil
     // Unified Soil Classification System (USCS)
     int getUSCSClass(const Crit3DHorizon &horizon)
     {
-        // TODO check
+        const double coarseFraction = horizon.coarseFragments + (horizon.texture.sand / 100) * (1 - horizon.coarseFragments);
+        const double fineFraction = (horizon.texture.clay + horizon.texture.silt) / 100 * (1 - horizon.coarseFragments);
 
-        double coarseFraction = horizon.coarseFragments + (horizon.texture.sand / 100) * (1 - horizon.coarseFragments);
-        double fineFraction = (horizon.texture.clay + horizon.texture.silt) / 100 * (1 - horizon.coarseFragments);
         if (coarseFraction > 0.5)
         {
-            double gravelsFraction = 0.66 * horizon.coarseFragments;
+            const double gravelsFraction = 0.66 * horizon.coarseFragments;
             if (gravelsFraction/coarseFraction > 0.5)
             {
                 // GRAVELS
@@ -658,12 +657,13 @@ namespace soil
 
     int getSoilLayerIndex(const std::vector<soil::Crit1DLayer> &soilLayers, double depth)
     {
-       for (unsigned int index = 0; index < soilLayers.size(); index++)
+       for (size_t index = 0; index < soilLayers.size(); ++index)
        {
-           double upperDepth = soilLayers[index].depth - soilLayers[index].thickness/2;
-           double lowerDepth = soilLayers[index].depth + soilLayers[index].thickness/2;
+           const double upperDepth = soilLayers[index].depth - soilLayers[index].thickness * 0.5;
+           const double lowerDepth = soilLayers[index].depth + soilLayers[index].thickness * 0.5;
+
            if (depth >= upperDepth && depth <= lowerDepth)
-               return signed(index);
+               return int(index);
        }
 
        return NODATA;
@@ -679,11 +679,11 @@ namespace soil
      */
     double getFieldCapacity(double clayContent, soil::units unit)
     {
-        double fcMin = -10;                 /*!< [kPa] clay < 20% : sandy soils */
-        double fcMax = -33;                 /*!< [kPa] clay > 50% : clay soils */
+        constexpr double fcMin = -10;                 /*!< [kPa] clay < 20% : sandy soils */
+        constexpr double fcMax = -33;                 /*!< [kPa] clay > 50% : clay soils */
 
-        const double CLAYMIN = 20;
-        const double CLAYMAX = 50;
+        constexpr double CLAYMIN = 20;
+        constexpr double CLAYMAX = 50;
 
         double fieldCapacity;
 
@@ -693,8 +693,8 @@ namespace soil
             fieldCapacity = fcMax;
         else
         {
-            double clayFactor = (clayContent - CLAYMIN) / (CLAYMAX - CLAYMIN);
-            fieldCapacity = (fcMin + (fcMax - fcMin) * clayFactor);
+            const double clayFactor = (clayContent - CLAYMIN) / (CLAYMAX - CLAYMIN);
+            fieldCapacity = fcMin + (fcMax - fcMin) * clayFactor;
         }
 
         if (unit == KPA)
@@ -715,7 +715,8 @@ namespace soil
      */
     double getWiltingPoint(soil::units unit)
     {
-        double WP = -1600;      // [kPa]
+        constexpr double WP = -1600;      // [kPa]
+
         if (unit == KPA)
             return WP;
         else if (unit == METER)
@@ -734,7 +735,8 @@ namespace soil
      */
     double getHygroscopicHumidity(soil::units unit)
     {
-        double HH = -3000;      // [kPa]
+        constexpr double HH = -3000;      // [kPa]
+
         if (unit == KPA)
             return HH;
         else if (unit == METER)
@@ -779,7 +781,8 @@ namespace soil
         if (theta >= horizon.vanGenuchten.thetaS) return 1;
         if (theta <= horizon.vanGenuchten.thetaR) return 0;
 
-        return (theta - horizon.vanGenuchten.thetaR) / (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR);
+        return (theta - horizon.vanGenuchten.thetaR)
+               / (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR);
     }
 
     /*!
@@ -839,9 +842,9 @@ namespace soil
         if (theta >= horizon.vanGenuchten.thetaS)
             return 0.0;
 
-        double Se = SeFromTheta(theta, horizon);
-        double temp = pow(1.0 / (Se * horizon.vanGenuchten.sc), 1.0 / horizon.vanGenuchten.m) - 1.0;
-        double psi = (1.0 / horizon.vanGenuchten.alpha) * pow(temp, 1.0/ horizon.vanGenuchten.n);
+        const double Se = SeFromTheta(theta, horizon);
+        const double temp = pow(1.0 / (Se * horizon.vanGenuchten.sc), 1.0 / horizon.vanGenuchten.m) - 1.0;
+        const double psi = (1.0 / horizon.vanGenuchten.alpha) * pow(temp, 1.0/ horizon.vanGenuchten.n);
         return psi;
     }
 
@@ -858,10 +861,11 @@ namespace soil
         if (signPsi >= 0.0)
             return 1.0;
 
-        double psi = fabs(signPsi);
-        if (psi <=  horizon.vanGenuchten.he) return 1.0;
+        const double psi = fabs(signPsi);
+        if (psi <=  horizon.vanGenuchten.he)
+            return 1.0;
 
-        double degreeOfSaturation = pow(1.0 + pow(horizon.vanGenuchten.alpha * psi, horizon.vanGenuchten.n),
+        const double degreeOfSaturation = pow(1.0 + pow(horizon.vanGenuchten.alpha * psi, horizon.vanGenuchten.n),
                         - horizon.vanGenuchten.m) / horizon.vanGenuchten.sc;
 
         return std::clamp(degreeOfSaturation, 0.0, 1.0);
@@ -876,10 +880,9 @@ namespace soil
      */
     double thetaFromSignPsi(double signPsi, const Crit3DHorizon &horizon)
     {     
-        // degree of saturation [-]
-        double Se = degreeOfSaturationFromSignPsi(signPsi, horizon);
+        const double Se = degreeOfSaturationFromSignPsi(signPsi, horizon);      // [-]
 
-        double theta = Se * (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR) + horizon.vanGenuchten.thetaR;
+        const double theta = Se * (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR) + horizon.vanGenuchten.thetaR;
         return theta;
     }
 
@@ -903,9 +906,7 @@ namespace soil
         const double sc = horizon.vanGenuchten.sc;
 
         const double numerator = 1.0 - pow(1.0 - pow(Se * sc, 1.0 / m), m);
-
         const double denominator = 1.0 - pow(1.0 - pow(sc, 1.0 / m), m);
-
         const double relativeTerm = numerator / denominator;
 
         return (horizon.waterConductivity.kSat * pow(Se, horizon.waterConductivity.l) * pow(relativeTerm, 2.0));
