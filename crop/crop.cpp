@@ -1136,8 +1136,8 @@ bool Crit3DCrop::checkParameters(std::string &errorStr) const
     // sowing crops
     if (isSowingCrop())
     {
-        if (sowingDoy == NODATA || (sowingDoy < 1) || sowingDoy > 366)
-            addError("sowing_doy must be in [1, 366]");
+        if (sowingDoy == NODATA || (sowingDoy < -180) || sowingDoy > 366)
+            addError("sowing_doy must be in [-180, 366]");
 
         if (plantCycle == NODATA || plantCycle <= 0)
             addError("plant_cycle_max_duration must be > 0");
