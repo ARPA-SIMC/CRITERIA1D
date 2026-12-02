@@ -49,17 +49,19 @@ DEFINES += _CRT_SECURE_NO_WARNINGS
 
 
 INCLUDEPATH +=  ../../agrolib/crit3dDate ../../agrolib/mathFunctions    \
-                ../../agrolib/gis ../../agrolib/soil ../../agrolib/crop   \
-                ../../agrolib/meteo ../../agrolib/dbMeteoGrid ../../agrolib/utilities \
+                ../../agrolib/gis ../../agrolib/soil ../../agrolib/crop  \
+                ../../agrolib/meteo ../../agrolib/dbMeteoGrid  \
+                ../../agrolib/utilities ../../agrolib/cropDb ../../agrolib/cropDb \
                 ../../src/carbonNitrogen  ../../src/criteria1DModel
 
 CONFIG(debug, debug|release) {
     LIBS += -L../../src/criteria1DModel/debug -lcriteria1DModel
     LIBS += -L../../agrolib/dbMeteoGrid/debug -ldbMeteoGrid
-    LIBS += -L../../agrolib/crop/debug -lcrop
+    LIBS += -L../../agrolib/cropDb/debug -lcropDb
     LIBS += -L../../agrolib/utilities/debug -lutilities
     LIBS += -L../../src/carbonNitrogen/debug -lcarbonNitrogen
     LIBS += -L../../agrolib/waterTable/debug -lwaterTable
+    LIBS += -L../../agrolib/crop/debug -lcrop
     LIBS += -L../../agrolib/soil/debug -lsoil
     LIBS += -L../../agrolib/meteo/debug -lmeteo
     LIBS += -L../../agrolib/gis/debug -lgis
@@ -71,10 +73,11 @@ CONFIG(debug, debug|release) {
 
     LIBS += -L../../src/criteria1DModel/release -lcriteria1DModel
     LIBS += -L../../agrolib/dbMeteoGrid/release -ldbMeteoGrid
-    LIBS += -L../../agrolib/crop/release -lcrop
+    LIBS += -L../../agrolib/cropDb/release -lcropDb
     LIBS += -L../../agrolib/utilities/release -lutilities
     LIBS += -L../../src/carbonNitrogen/release -lcarbonNitrogen
     LIBS += -L../../agrolib/waterTable/release -lwaterTable
+    LIBS += -L../../agrolib/crop/release -lcrop
     LIBS += -L../../agrolib/soil/release -lsoil
     LIBS += -L../../agrolib/meteo/release -lmeteo
     LIBS += -L../../agrolib/gis/release -lgis
