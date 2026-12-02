@@ -257,7 +257,7 @@ namespace soil
     }
 
 
-    int getUSDATextureClass(Crit3DTexture texture)
+    int getUSDATextureClass(const Crit3DTexture &texture)
     {
         return getUSDATextureClass(texture.sand, texture.silt, texture.clay);
     }
@@ -328,7 +328,7 @@ namespace soil
     }
 
 
-    int getNLTextureClass(Crit3DTexture texture)
+    int getNLTextureClass(const Crit3DTexture &texture)
     {
         return getNLTextureClass(texture.sand, texture.silt, texture.clay);
     }
