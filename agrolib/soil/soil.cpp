@@ -964,7 +964,7 @@ namespace soil
      * \return [-] current volumetric water content
      * (accounting soil fraction)
      */
-    double Crit1DLayer::getVolumetricWaterContent()
+    double Crit1DLayer::getVolumetricWaterContent() const
     {
         if (thickness <= 0.0 || soilFraction <= 0.0)
             return NODATA;
@@ -979,7 +979,7 @@ namespace soil
     /*!
      * \brief return degree of saturation [-]
      */
-    double Crit1DLayer::getDegreeOfSaturation()
+    double Crit1DLayer::getDegreeOfSaturation() const
     {
         double theta = getVolumetricWaterContent();
         return SeFromTheta(theta, *horizonPtr);
@@ -990,7 +990,7 @@ namespace soil
      * \brief get current water potential
      * \return water potential [kPa]
      */
-    double Crit1DLayer::getWaterPotential()
+    double Crit1DLayer::getWaterPotential() const
     {
         double theta = getVolumetricWaterContent();
         return psiFromTheta(theta, *horizonPtr);
@@ -1001,7 +1001,7 @@ namespace soil
      * \brief get current water conductivity
      * \return hydraulic conductivity   [cm day-1]
      */
-    double Crit1DLayer::getWaterConductivity()
+    double Crit1DLayer::getWaterConductivity() const
     {
         double theta = getVolumetricWaterContent();
         double degreeOfSaturation = SeFromTheta(theta, *horizonPtr);
@@ -1016,7 +1016,7 @@ namespace soil
      * \return factor of safety FoS [-]
      * if fos < 1 the slope is unstable
      */
-    double Crit1DLayer::computeSlopeStability(double slope, double rootCohesion)
+    double Crit1DLayer::computeSlopeStability(double slope, double rootCohesion) const
     {
         if (horizonPtr == nullptr || depth <= 0.0)
             return NODATA;
