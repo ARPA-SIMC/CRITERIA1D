@@ -101,7 +101,7 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
     myCrop.degreeDaysIncrease = readDouble("degree_days_lai_increase");
     myCrop.degreeDaysDecrease = readDouble("degree_days_lai_decrease");
     // default: emergence at sowing
-    myCrop.degreeDaysEmergence = readDouble("degree_days_emergence", 0);
+    myCrop.degreeDaysEmergence = readDouble("degree_days_emergence");
 
     // ROOT
     myCrop.roots.rootShape = root::getRootDistributionType(readInt("root_shape"));

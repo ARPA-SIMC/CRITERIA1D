@@ -1104,7 +1104,7 @@ namespace soil
     /*!
      * \brief computeSlopeStability
      * infinite slope model with suction stress (Lu & Godt) and positive pore pressure,
-     * computed at layer center depth, with tension cutoff on frictional resistance
+     * with tension cutoff on frictional resistance
      * \param slope         [-] rise / run
      * \param rootCohesion  [kPa]
      * \param verticalStress [kPa] total vertical stress at layer center (sum of layers above)
@@ -1122,11 +1122,11 @@ namespace soil
             isEqual(verticalStress, NODATA) || verticalStress <= 0.0)
             return NODATA;
 
-        const double slopeAngle = std::max(atan(slope), EPSILON);                   // [rad]
         const double frictionAngle = horizonPtr->frictionAngle * DEG_TO_RAD;        // [rad]
 
-        const double tanAngle = tan(slopeAngle);
-        const double tanFrictionAngle = tan(frictionAngle);
+        const double tanAngle = std::max(slope, EPSILON);                           // [-] tab(beta)
+        const double sin2Angle = 2. * tanAngle / (1. + tanAngle * tanAngle);        // [-] sin(2*beta)
+        const double tanFrictionAngle = tan(frictionAngle);                         // [-]
 
         const double frictionEffect = tanFrictionAngle / tanAngle;
 
@@ -1147,7 +1147,7 @@ namespace soil
         }
 
         const double cohesionEffect = 2 * (horizonPtr->effectiveCohesion + rootCohesion)
-                                      / (verticalStress * sin(2 * slopeAngle));
+                                      / (verticalStress * sin2Angle);
 
         const double suctionEffect = suctionStress * (tanAngle + 1 / tanAngle) * tanFrictionAngle
                                      / verticalStress;
