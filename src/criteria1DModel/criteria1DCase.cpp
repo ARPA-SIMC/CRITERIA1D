@@ -699,11 +699,10 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
             }
 
             // vertical stress at layer center [kPa]
-            const double verticalStress = (stressAbove + unitWeight * soilLayers[l].thickness * 0.5) / cosSlope;
+            stressAbove += unitWeight * soilLayers[l].thickness;
+            const double verticalStress = stressAbove / cosSlope;
 
             soilLayers[l].factorOfSafety = soilLayers[l].computeSlopeStability(unit.slope, rootCohesion, verticalStress);
-
-            stressAbove += unitWeight * soilLayers[l].thickness;
         }
     }
 
