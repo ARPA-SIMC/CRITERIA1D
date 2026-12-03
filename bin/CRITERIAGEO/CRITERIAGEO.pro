@@ -1,11 +1,11 @@
 #----------------------------------------------------------------------------
 #
 #   CRITERIA 1D-GEO
-#   interface to set geographical projects for soil water balance 1D
+#   interface to set up geographical projects (1D soil water balance)
 #
 #   Dependencies: GDAL
-#   See gdal.pri for more info
-#   Comment CONFIG += GDAL to compile without GDAL library
+#   See gdal.pri for more information
+#   Comment CONFIG += GDAL to compile without the GDAL library
 #
 #   This project is part of CRITERIA-1D distribution
 #
@@ -49,7 +49,7 @@ include($$absolute_path(../../agrolib/parallel.pri))
 
 INCLUDEPATH +=  ../../mapGraphics \
                 ../../agrolib/crit3dDate ../../agrolib/mathFunctions ../../agrolib/gis ../../agrolib/meteo   \
-                ../../agrolib/utilities ../../agrolib/shapeUtilities  \
+                ../../agrolib/cropDb  ../../agrolib/utilities  ../../agrolib/shapeUtilities  \
                 ../../agrolib/shapeHandler ../../agrolib/shapeHandler/shapelib  ../../agrolib/netcdfHandler \
                 ../../agrolib/criteriaOutput ../../agrolib/graphics ../../agrolib/commonDialogs \
                 ../../src/criteriaGeoProject
@@ -70,10 +70,7 @@ USE_GDAL {
 CONFIG(debug, debug|release) {
     LIBS += -L../../src/criteriaGeoProject/debug -lcriteriaGeoProject
 
-    LIBS += -L../../agrolib/commonDialogs/debug -lcommonDialogs
     LIBS += -L../../agrolib/graphics/debug -lgraphics
-
-    # mapGraphics
     win32:{
         LIBS += -L../../mapGraphics/debug -lMapGraphics
     }
@@ -82,15 +79,17 @@ CONFIG(debug, debug|release) {
     }
 
     LIBS += -L../../agrolib/criteriaOutput/debug -lcriteriaOutput
+    LIBS += -L../../agrolib/shapeUtilities/debug -lshapeUtilities
+    LIBS += -L../../agrolib/commonDialogs/debug -lcommonDialogs
+    LIBS += -L../../agrolib/cropDb/debug -lcropDb
+    LIBS += -L../../agrolib/utilities/debug -lutilities
 
     USE_GDAL:{
         LIBS += -L../../agrolib/gdalHandler/debug -lgdalHandler
     }
 
-    LIBS += -L../../agrolib/netcdfHandler/debug -lnetcdfHandler
-    LIBS += -L../../agrolib/shapeUtilities/debug -lshapeUtilities
     LIBS += -L../../agrolib/shapeHandler/debug -lshapeHandler
-    LIBS += -L../../agrolib/utilities/debug -lutilities
+    LIBS += -L../../agrolib/netcdfHandler/debug -lnetcdfHandler
     LIBS += -L../../agrolib/meteo/debug -lmeteo
     LIBS += -L../../agrolib/gis/debug -lgis
     LIBS += -L../../agrolib/crit3dDate/debug -lcrit3dDate
@@ -99,22 +98,21 @@ CONFIG(debug, debug|release) {
 } else {
     LIBS += -L../../src/criteriaGeoProject/release -lcriteriaGeoProject
 
-    LIBS += -L../../agrolib/commonDialogs/release -lcommonDialogs
     LIBS += -L../../agrolib/graphics/release -lgraphics
-
-    # mapGraphics
     LIBS += -L../../mapGraphics/release -lMapGraphics
 
     LIBS += -L../../agrolib/criteriaOutput/release -lcriteriaOutput
-    LIBS += -L../../agrolib/netcdfHandler/release -lnetcdfHandler
+    LIBS += -L../../agrolib/shapeUtilities/release -lshapeUtilities
+    LIBS += -L../../agrolib/commonDialogs/release -lcommonDialogs
+    LIBS += -L../../agrolib/cropDb/release -lcropDb
+    LIBS += -L../../agrolib/utilities/release -lutilities
 
     USE_GDAL:{
         LIBS += -L../../agrolib/gdalHandler/release -lgdalHandler
     }
 
-    LIBS += -L../../agrolib/shapeUtilities/release -lshapeUtilities
     LIBS += -L../../agrolib/shapeHandler/release -lshapeHandler
-    LIBS += -L../../agrolib/utilities/release -lutilities
+    LIBS += -L../../agrolib/netcdfHandler/release -lnetcdfHandler
     LIBS += -L../../agrolib/meteo/release -lmeteo
     LIBS += -L../../agrolib/gis/release -lgis
     LIBS += -L../../agrolib/crit3dDate/release -lcrit3dDate
