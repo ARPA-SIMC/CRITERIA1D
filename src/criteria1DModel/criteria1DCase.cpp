@@ -668,29 +668,42 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
             rootDensityMax = std::max(rootDensityMax, crop.roots.rootDensity[l]);
         }
 
+        // soil depth and thickness are perpendicular to the slope:
+        // vertical stress = perpendicular stress / cos(slope angle)
+        const double cosSlope = 1. / std::sqrt(1. + unit.slope * unit.slope);       // [-]
+
+        double stressAbove = 0.;                                                    // [kPa]
+        bool isValid = true;
+
         for (unsigned int l = 1; l < nrLayers; l++)
         {
-            double rootDensityNorm;
-            if (rootDensityMax == 0.)
+            const double unitWeight = soilLayers[l].getUnitWeight();                // [kN m-3]
+            if (isEqual(unitWeight, NODATA))
+                isValid = false;
+
+            // missing data: vertical stress of the layers below is unknown
+            if (! isValid)
             {
-                rootDensityNorm = 0.;
-            }
-            else
-            {
-                rootDensityNorm = crop.roots.rootDensity[l] / rootDensityMax;
+                soilLayers[l].factorOfSafety = NODATA;
+                continue;
             }
 
-            double rootCohesion;
-            if (isEqual(crop.roots.rootsAdditionalCohesion, NODATA))
+            // root cohesion [kPa], proportional to normalized root density
+            double rootCohesion = 0.;
+            if (! isEqual(crop.roots.rootsAdditionalCohesion, NODATA)
+                && rootDensityMax > 0.
+                && ! isEqual(crop.roots.rootDensity[l], NODATA))
             {
-                rootCohesion = 0.;
-            }
-            else
-            {
-                rootCohesion = crop.roots.rootsAdditionalCohesion * rootDensityNorm;
+                const double rootDensNorm = crop.roots.rootDensity[l] / rootDensityMax;
+                rootCohesion = crop.roots.rootsAdditionalCohesion * rootDensNorm;
             }
 
-            soilLayers[l].factorOfSafety = soilLayers[l].computeSlopeStability(unit.slope, rootCohesion);
+            // vertical stress at layer center [kPa]
+            const double verticalStress = (stressAbove + unitWeight * soilLayers[l].thickness * 0.5) / cosSlope;
+
+            soilLayers[l].factorOfSafety = soilLayers[l].computeSlopeStability(unit.slope, rootCohesion, verticalStress);
+
+            stressAbove += unitWeight * soilLayers[l].thickness;
         }
     }
 

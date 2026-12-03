@@ -198,8 +198,9 @@
             double getDegreeOfSaturation() const;           /*!< [-]      */
             double getWaterPotential() const;               /*!< [kPa] positive in unsaturated conditions */
             double getWaterConductivity() const;            /*!< [cm day-1] */
+            double getUnitWeight() const;                   /*!< [kN m-3] */
 
-            double computeSlopeStability(double slope, double rootCohesion) const;
+            double computeSlopeStability(double slope, double rootCohesion, double verticalStress) const;
         };
 
 
@@ -284,7 +285,7 @@
         // Water retention and conductivity (modified Van Genuchten - Mualem)
         // ---------------------------------------------------------------
 
-        double SeFromTheta(double theta, const Crit3DHorizon &horizon);
+        double degreeOfSatFromTheta(double theta, const Crit3DHorizon &horizon);
         double psiFromTheta(double theta, const Crit3DHorizon &horizon);
         double degreeOfSaturationFromSignPsi(double signPsi, const Crit3DHorizon &horizon);
         double thetaFromSignPsi(double signPsi, const Crit3DHorizon &horizon);
