@@ -671,7 +671,12 @@ void MainWindow::itemMenuRequested(const QPoint &point)
             }
             if (myObject->type == gisObjectShape && myShapeObject != nullptr)
             {
-                setDefaultScale(myShapeObject->colorScale);
+                const int nrShapes = myShapeObject->getNrShapes();
+                if (nrShapes <= 256)
+                    setDefaultScale(myShapeObject->colorScale);
+                else
+                    setDefaultScale(myShapeObject->colorScale, nrShapes);
+
                 emit myShapeObject->redrawRequested();
             }
         }
@@ -684,7 +689,12 @@ void MainWindow::itemMenuRequested(const QPoint &point)
             }
             if (myObject->type == gisObjectShape && myShapeObject != nullptr)
             {
-                setRandomColors(myShapeObject->colorScale);
+                const int nrShapes = myShapeObject->getNrShapes();
+                if (nrShapes <= 256)
+                    setRandomColors(myShapeObject->colorScale);
+                else
+                    setRandomColors(myShapeObject->colorScale, nrShapes);
+
                 emit myShapeObject->redrawRequested();
             }
         }
@@ -1464,7 +1474,12 @@ void MainWindow::setShapeStyle(GisObject* myObject, std::string fieldName)
         shapeObject->setNumericValues(fieldName);
     }
 
-    setDefaultScale(shapeObject->colorScale);
+    const int nrShapes = shapeObject->getNrShapes();
+    if (nrShapes < 256)
+        setDefaultScale(shapeObject->colorScale);
+    else
+        setDefaultScale(shapeObject->colorScale, nrShapes);
+
     shapeObject->setFill(true);
 }
 
