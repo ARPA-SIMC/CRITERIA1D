@@ -263,16 +263,33 @@ namespace soil
     }
 
 
-    // [%]
+    /*!
+     * \brief getUSDATextureClass
+     * returns the USDA soil texture class from sand, silt and clay content.
+     * Input is accepted if the sum is 100 +/- 2% and is normalized to 100%.
+     * \param sand, silt, clay [%]
+     * \return USDA class index [1-12], NODATA if input is missing or invalid
+     */
     int getUSDATextureClass(double sand, double silt, double clay)
     {
         if (isEqual(sand, NODATA) || isEqual(silt, NODATA) || isEqual(clay, NODATA))
             return NODATA;
 
-        if (fabs(double(sand + clay + silt) - 100) > 2.0)
+        if (sand < 0 || silt < 0 || clay < 0)
             return NODATA;
 
+        const double total = sand + silt + clay;
+        if (std::fabs(total - 100.) > 2.0)
+            return NODATA;
+
+        // normalize
+        const double normalizeFactor = 100. / total;
+        sand  *= normalizeFactor;
+        clay  *= normalizeFactor;
+        silt = std::max(0.0, 100.0 - sand - clay);
+
         int myClass = NODATA;
+
         /*! clay */
         if (clay >= 40)
             myClass = 12;
@@ -300,7 +317,7 @@ namespace soil
 
         /*! sandy loam  */
         if (((clay < 20) && (sand >= 52.5)) ||
-           ((clay < 7.5) && (silt < 50) && (sand >= 42.5) && (sand <= 52.5)))
+           ((clay < 7.5) && (silt < 50) && (sand <= 52.5)))
             myClass = 3;
 
         /*! loamy sand */
@@ -312,7 +329,7 @@ namespace soil
             myClass = 1;
 
         /*! sandy clay loam */
-        if ((clay >= 20) && (clay < 35) && (sand >= 45) && (silt < 27.5))
+        if ((clay >= 20) && (clay < 35) && (sand >= 45) && (silt <= 27.5))
             myClass = 7;
 
         /*! loam */
@@ -335,106 +352,150 @@ namespace soil
 
     /*!
      * \brief NL texture (used by Driessen) different from USDA only in clay zone
-     * \param sand
-     * \param silt
-     * \param clay
-     * \return result
+     * \param sand, silt, clay [%]
      */
     int getNLTextureClass(double sand, double silt, double clay)
     {
         if (isEqual(sand, NODATA) || isEqual(silt, NODATA) || isEqual(clay, NODATA))
             return NODATA;
 
-        if (fabs(double(sand + clay + silt) - 100) > 2)
+        if (sand < 0 || silt < 0 || clay < 0)
             return NODATA;
+
+        const double total = sand + silt + clay;
+        if (std::fabs(total - 100.) > 2.0)
+            return NODATA;
+
+        // normalize
+        const double normalizeFactor = 100. / total;
+        sand  *= normalizeFactor;
+        clay  *= normalizeFactor;
+        silt = std::max(0.0, 100.0 - sand - clay);
 
         /*! heavy clay */
         if (clay >= 60) return 12;
 
-        if (clay > 40)
+        if (clay >= 40)
         {
             /*! silty clay */
-            if (silt > 40)return 11;
+            if (silt >= 40)
+                return 11;
+
             /*! light clay */
-            else return 10;
+            return 10;
         }
-        else return getUSDATextureClass(sand, silt, clay);
+
+        return getUSDATextureClass(sand, silt, clay);
     }
 
 
-    // Unified Soil Classification System (USCS)
+    /*!
+     * \brief getUSCSClass
+     * estimates the Unified Soil Classification System (USCS) class of a horizon
+     * from USDA texture, coarse fragments and organic matter.
+     * Main assumptions:
+     * - USCS fines (< 0.075 mm) estimated from USDA fines (< 0.05 mm), log-normal PSD fit (k = 0.15)
+     * - USCS gravel (> 4.75 mm) = 2/3 of USDA coarse fragments (> 2 mm), D_max ~25 mm
+     * - plasticity approximated by clay content (clay >= 20%: clayey fines; clay >= 35%: CH)
+     * - organic matter (ISO 14688-2): > 6% organic fine soils (OL/OH), > 20% organic coarse soils (OL)
+     * - gradation not available: GW/SP used for clean gravels/sands
+     * Conservative approximation, intended for regional-scale slope stability modelling.
+     * \param horizon: texture [%], coarseFragments [-] 0-1, organicMatter [-] 0-1
+     * \return USCS class index [1-18], NODATA if texture or coarse fragments are invalid
+     */
     int getUSCSClass(const Crit3DHorizon &horizon)
     {
-        const double coarseFraction = horizon.coarseFragments + (horizon.texture.sand / 100) * (1 - horizon.coarseFragments);
-        const double fineFraction = (horizon.texture.clay + horizon.texture.silt) / 100 * (1 - horizon.coarseFragments);
+        const double sand = horizon.texture.sand;
+        const double silt = horizon.texture.silt;
+        const double clay = horizon.texture.clay;
 
+        const int classUSDA = getUSDATextureClass(sand, silt, clay);
+        if (classUSDA == NODATA)
+            return NODATA;
+
+        if (horizon.coarseFragments < 0 || (horizon.coarseFragments > 1))
+            return NODATA;
+
+        // fractions of fine earth (normalized)
+        const double total = sand + silt + clay;
+        const double clayPerc = clay * 100. / total;
+        const double sandPerc = sand * 100. / total;
+        const double soilFraction = horizon.getSoilFraction();
+
+        // USCS fines (< 0.075 mm) from USDA fines (< 0.05 mm) [%]
+        // empirical, fitted on a log-normal PSD over the USDA triangle
+        const double k = 0.15;
+        const double finesUSDA = (silt + clay) * 100. / total;
+        const double finesUSCS = finesUSDA + k * sandPerc * finesUSDA / 100.;
+
+        // [-] fractions of the whole soil
+        const double finesUSCSFraction = finesUSCS / 100.;
+        const double fineFraction   = finesUSCSFraction * soilFraction;
+        const double coarseFraction = horizon.coarseFragments + (1. - finesUSCSFraction) * soilFraction;
+
+        // organic matter levels (ISO 14688-2): medium 6-20%, high > 20%
+        const bool isMediumOrganic = (horizon.organicMatter > 0.06);
+        const bool isHighOrganic   = (horizon.organicMatter > 0.20);
+
+        // COARSE grained soils
         if (coarseFraction > 0.5)
         {
-            const double gravelsFraction = 0.66 * horizon.coarseFragments;
-            if (gravelsFraction/coarseFraction > 0.5)
+            // USCS has no organic coarse group: high organic matter
+            // controls the mechanical behaviour -> OL (conservative)
+            if (isHighOrganic)
+                return 16;                          // OL
+
+            // assumption: 2/3 of USDA coarse fragments (> 2 mm) are USCS gravel (> 4.75 mm)
+            // equal to D_max ~25 mm
+            const double gravelFraction = 0.66 * horizon.coarseFragments;
+
+            if (gravelFraction / coarseFraction > 0.5)
             {
                 // GRAVELS
+                if (fineFraction < 0.05)
+                    return 1;                       // GW (also GP)
                 if (fineFraction < 0.12)
-                   return 1;    // GW (also GP)
-                else
-                   return 3;    // GM (also GC)
+                    return 5;                       // GP-GM
+                return (clayPerc >= 20.) ? 4 : 3;   // GC : GM
             }
             else
             {
                 // SANDS
-                if (horizon.texture.classNameUSDA == "sand")
-                   return 8; // SP
-                if (horizon.texture.classNameUSDA == "sandy loam" || horizon.texture.classNameUSDA == "loamy sand")
-                   return 9; // SM
-                if (horizon.texture.classNameUSDA == "sandy clayloam" || horizon.texture.classNameUSDA == "sandy clay")
-                   return 10; // SC
-
-                // default
-                return 9;     // SM
+                if (fineFraction < 0.12)
+                    return 8;                       // SP (also SW)
+                return (clayPerc >= 20.) ? 10 : 9;  // SC : SM
             }
         }
-        else
-        {
-            // FINE grained soils
-            if (horizon.texture.classNameUSDA == "loam")
-            {
-                if (horizon.organicMatter > 0.2)
-                    return 16; // OL
-                else
-                    return 12; // SC-CL
-            }
-            if (horizon.texture.classNameUSDA == "clayloam" || horizon.texture.classNameUSDA == "silty clayloam")
-            {
-                if (horizon.organicMatter > 0.2)
-                   return 16; // OL
-                else
-                   return 14; // CL
-            }
-            if (horizon.texture.classNameUSDA == "silt" || horizon.texture.classNameUSDA == "silt loam")
-            {
-                if (horizon.organicMatter > 0.2)
-                   return 16; // OL
-                else
-                {
-                    if(horizon.texture.clay >= 20)
-                        return 12; // SC-CL
-                    else
-                        return 13; // ML
-                }
-            }
-            if (horizon.texture.classNameUSDA == "clay" || horizon.texture.classNameUSDA == "silty clay")
-            {
-                if (horizon.organicMatter > 0.2)
-                   return 17; // OH
-                else
-                   return 15; // CH
-            }
 
-            //default
-            if (horizon.organicMatter > 0.2)
-                return 16; // OL
-            else
-                return 13; // ML
+        // FINE grained soils
+        switch (classUSDA)
+        {
+        case 12:    // clay
+        case 11:    // silty clay
+            return isMediumOrganic ? 17 : 15;       // OH : CH
+
+        case 9:     // clay loam
+        case 8:     // silty clay loam
+            // no plasticity data: high clay content may have LL > 50 -> CH (conservative)
+            if (clayPerc >= 35.)
+                return isMediumOrganic ? 17 : 15;   // OH : CH
+            return isMediumOrganic ? 16 : 14;       // OL : CL
+
+        case 10:    // sandy clay (LL usually < 50)
+        case 7:     // sandy clay loam
+            return isMediumOrganic ? 16 : 14;       // OL : CL
+
+        case 5:     // loam
+            return isMediumOrganic ? 16 : 12;       // OL : CL-ML
+
+        case 4:     // silt loam
+        case 6:     // silt
+            if (isMediumOrganic)
+                return 16;                          // OL
+            return (clayPerc >= 20.) ? 12 : 13;     // CL-ML : ML
+
+        default:    // sand, loamy sand, sandy loam
+            return isMediumOrganic ? 16 : 13;       // OL : ML
         }
     }
 
@@ -775,15 +836,24 @@ namespace soil
      * \param horizon pointer to Crit3DHorizon class
      * \return [-] degree of saturation
      */
-    double SeFromTheta(double theta, const Crit3DHorizon &horizon)
+    double degreeOfSatFromTheta(double theta, const Crit3DHorizon &horizon)
     {
+        if (isEqual(theta, NODATA) ||
+            isEqual(horizon.vanGenuchten.thetaS, NODATA) ||
+            isEqual(horizon.vanGenuchten.thetaR, NODATA) ||
+            horizon.vanGenuchten.thetaS <= horizon.vanGenuchten.thetaR)
+            return NODATA;
+
         // check range
-        if (theta >= horizon.vanGenuchten.thetaS) return 1;
-        if (theta <= horizon.vanGenuchten.thetaR) return 0;
+        if (theta >= horizon.vanGenuchten.thetaS)
+            return 1;
+        if (theta <= horizon.vanGenuchten.thetaR)
+            return 0;
 
         return (theta - horizon.vanGenuchten.thetaR)
                / (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR);
     }
+
 
     /*!
      * \brief Compute water potential from volumetric water content
@@ -821,31 +891,13 @@ namespace soil
         if (theta <= vg.thetaR)
             return MAX_WATER_POTENTIAL;
 
-        const double Se = SeFromTheta(theta, horizon);                 // (0, 1)
+        const double Se = degreeOfSatFromTheta(theta, horizon);                 // (0, 1)
 
         // Se * sc = (1 + (alpha * psi)^n)^-m   (modified VG, psi > he)
         const double temp = std::max(0.0, pow(1.0 / (Se * vg.sc), 1.0 / vg.m) - 1.0);
         const double psi = pow(temp, 1.0 / vg.n) / vg.alpha;
 
         return std::min(psi, MAX_WATER_POTENTIAL);
-    }
-
-    /*!
-     * \brief Compute water potential from volumetric water content
-     * \brief using modified Van Genuchten model
-     * \param theta: volumetric water content   [m3 m-3]
-     * \param horizon: pointer to Crit3DHorizon class
-     * \return water potential                  [kPa]
-     */
-    double psiFromTheta_old(double theta, const Crit3DHorizon &horizon)
-    {
-        if (theta >= horizon.vanGenuchten.thetaS)
-            return 0.0;
-
-        const double Se = SeFromTheta(theta, horizon);
-        const double temp = pow(1.0 / (Se * horizon.vanGenuchten.sc), 1.0 / horizon.vanGenuchten.m) - 1.0;
-        const double psi = (1.0 / horizon.vanGenuchten.alpha) * pow(temp, 1.0/ horizon.vanGenuchten.n);
-        return psi;
     }
 
 
@@ -897,8 +949,14 @@ namespace soil
      */
     double waterConductivity(double Se, const Crit3DHorizon &horizon)
     {
+        if (isEqual(Se, NODATA))
+            return NODATA;
+
         if (Se >= 1.)
             return(horizon.waterConductivity.kSat);
+
+        if (Se <= 0.0)
+            return 0.0;
 
         Se = std::clamp(Se, 0.0, 1.0);
 
@@ -922,7 +980,7 @@ namespace soil
     double waterConductivityFromSignPsi(double signPsi, const Crit3DHorizon &horizon)
     {
         double theta = soil::thetaFromSignPsi(signPsi, horizon);
-        double degreeOfSaturation = SeFromTheta(theta, horizon);
+        double degreeOfSaturation = degreeOfSatFromTheta(theta, horizon);
         return waterConductivity(degreeOfSaturation, horizon);
     }
 
@@ -935,7 +993,14 @@ namespace soil
      */
     double getWaterContentFromPsi(double psi, const Crit1DLayer &layer)
     {
+        if (layer.horizonPtr == nullptr || isEqual(psi, NODATA) ||
+            isEqual(layer.thickness, NODATA) || isEqual(layer.soilFraction, NODATA))
+            return NODATA;
+
         double theta = soil::thetaFromSignPsi(-psi, *(layer.horizonPtr));
+        if (isEqual(theta, NODATA))
+            return NODATA;
+
         return theta * layer.thickness * layer.soilFraction * 1000.;
     }
 
@@ -966,7 +1031,7 @@ namespace soil
      */
     double Crit1DLayer::getVolumetricWaterContent() const
     {
-        if (thickness <= 0.0 || soilFraction <= 0.0)
+        if (isEqual(waterContent, NODATA) || thickness <= 0.0 || soilFraction <= 0.0)
             return NODATA;
 
         // thickness [m] -> mm
@@ -982,7 +1047,7 @@ namespace soil
     double Crit1DLayer::getDegreeOfSaturation() const
     {
         double theta = getVolumetricWaterContent();
-        return SeFromTheta(theta, *horizonPtr);
+        return degreeOfSatFromTheta(theta, *horizonPtr);
     }
 
 
@@ -1004,27 +1069,57 @@ namespace soil
     double Crit1DLayer::getWaterConductivity() const
     {
         double theta = getVolumetricWaterContent();
-        double degreeOfSaturation = SeFromTheta(theta, *horizonPtr);
+        double degreeOfSaturation = degreeOfSatFromTheta(theta, *horizonPtr);
         return waterConductivity(degreeOfSaturation, *horizonPtr);
     }
 
 
     /*!
+    * \brief getUnitWeight
+    * wet unit weight of the layer: fine earth + coarse fragments + water
+    * \return unit weight [kN m-3], NODATA if data are missing
+    */
+    double Crit1DLayer::getUnitWeight() const
+    {
+        if (horizonPtr == nullptr || isEqual(waterContent, NODATA))
+            return NODATA;
+
+        if (isEqual(horizonPtr->bulkDensity, NODATA) || isEqual(horizonPtr->coarseFragments, NODATA))
+            return NODATA;
+
+        const double volWaterContent = getVolumetricWaterContent();        // [m3 m-3] of fine earth
+        if (isEqual(volWaterContent, NODATA))
+            return NODATA;
+
+        const double soilFraction = horizonPtr->getSoilFraction();         // [-]
+
+        const double dryDensity = horizonPtr->bulkDensity * soilFraction
+                                  + QUARTZ_DENSITY * (1. - soilFraction);   // [g cm-3]
+        const double theta = volWaterContent * soilFraction;                // [m3 m-3] of whole soil
+
+        return (dryDensity + theta) * GRAVITY;                              // [kN m-3]
+    }
+
+
+    /*!
      * \brief computeSlopeStability
+     * infinite slope model with suction stress (Lu & Godt) and positive pore pressure,
+     * computed at layer center depth, with tension cutoff on frictional resistance
      * \param slope         [-] rise / run
      * \param rootCohesion  [kPa]
-     * \return factor of safety FoS [-]
-     * if fos < 1 the slope is unstable
+     * \param verticalStress [kPa] total vertical stress at layer center (sum of layers above)
+     * \return factor of safety FoS [-] (FoS < 1: unstable), NODATA if input is missing
      */
-    double Crit1DLayer::computeSlopeStability(double slope, double rootCohesion) const
+    double Crit1DLayer::computeSlopeStability(double slope, double rootCohesion, double verticalStress) const
     {
         if (horizonPtr == nullptr || depth <= 0.0)
             return NODATA;
 
         if (isEqual(horizonPtr->frictionAngle, NODATA) ||
             isEqual(horizonPtr->effectiveCohesion, NODATA) ||
-            isEqual(horizonPtr->bulkDensity, NODATA) ||
-            isEqual(slope, NODATA) || slope < 0.0)
+            isEqual(slope, NODATA) || slope < 0.0 ||
+            isEqual(rootCohesion, NODATA) || rootCohesion < 0.0 ||
+            isEqual(verticalStress, NODATA) || verticalStress <= 0.0)
             return NODATA;
 
         const double slopeAngle = std::max(atan(slope), EPSILON);                   // [rad]
@@ -1033,20 +1128,32 @@ namespace soil
         const double tanAngle = tan(slopeAngle);
         const double tanFrictionAngle = tan(frictionAngle);
 
-        const double frictionEffect =  tanFrictionAngle / tanAngle;
+        const double frictionEffect = tanFrictionAngle / tanAngle;
 
-        // suction stress [kPa]: waterPotential is positive in unsaturated conditions
+        // suction stress [kPa]
+        // water potential [kPa] is saved after soilFluxes computation (positive: unsaturated)
         double suctionStress = 0.0;
         if (! isEqual(waterPotential, NODATA))
-            suctionStress = std::min(0.0, -waterPotential) * getDegreeOfSaturation();
+        {
+            if (waterPotential > 0.0)
+            {
+                const double degreeOfSaturation = getDegreeOfSaturation();
+                if (isEqual(degreeOfSaturation, NODATA))
+                    return NODATA;
+                suctionStress = -waterPotential * degreeOfSaturation;               // suction (Lu & Godt)
+            }
+            else
+                suctionStress = -waterPotential;                                    // positive pore pressure
+        }
 
-        const double unitWeight = horizonPtr->bulkDensity * GRAVITY;                // [kN m-3]
-        const double cohesionEffect = 2 * (horizonPtr->effectiveCohesion + rootCohesion) / (unitWeight * depth * sin(2*slopeAngle));
+        const double cohesionEffect = 2 * (horizonPtr->effectiveCohesion + rootCohesion)
+                                      / (verticalStress * sin(2 * slopeAngle));
 
-        const double suctionEffect = (suctionStress * (tanAngle + 1/tanAngle) * tanFrictionAngle) / (unitWeight * depth);
+        const double suctionEffect = suctionStress * (tanAngle + 1 / tanAngle) * tanFrictionAngle
+                                     / verticalStress;
 
-        // factor of safety
-        return std::max(0.0, frictionEffect + cohesionEffect - suctionEffect);        // [-]
+        // factor of safety (with tension cutoff on frictional resistance)
+        return cohesionEffect + std::max(0.0, frictionEffect - suctionEffect);      // [-]
     }
 
 
@@ -1086,10 +1193,13 @@ namespace soil
         errorStr = "";
 
         // depth [cm]->[m]
-        if (horizon.dbData.upperDepth != NODATA && horizon.dbData.lowerDepth != NODATA)
+        if (!isEqual(horizon.dbData.upperDepth, NODATA) &&
+            !isEqual(horizon.dbData.lowerDepth, NODATA) &&
+            horizon.dbData.upperDepth >= 0.0 &&
+            horizon.dbData.lowerDepth > horizon.dbData.upperDepth)
         {
-            horizon.upperDepth = horizon.dbData.upperDepth / 100;
-            horizon.lowerDepth = horizon.dbData.lowerDepth / 100;
+            horizon.upperDepth = horizon.dbData.upperDepth / 100.0;
+            horizon.lowerDepth = horizon.dbData.lowerDepth / 100.0;
         }
         else
         {
@@ -1101,12 +1211,16 @@ namespace soil
         horizon.texture.sand = horizon.dbData.sand;
         horizon.texture.silt = horizon.dbData.silt;
         horizon.texture.clay = horizon.dbData.clay;
-        if (! isEqual(horizon.texture.sand, NODATA) && ! isEqual(horizon.texture.silt, NODATA) && ! isEqual(horizon.texture.clay, NODATA)
-            && (horizon.texture.sand + horizon.texture.silt + horizon.texture.clay) <= 1.01 )
+
+        if (!isEqual(horizon.texture.sand, NODATA) &&
+            !isEqual(horizon.texture.silt, NODATA) &&
+            !isEqual(horizon.texture.clay, NODATA) &&
+            horizon.texture.sand >= 0.0 && horizon.texture.silt >= 0.0 && horizon.texture.clay >= 0.0 &&
+            std::fabs((horizon.texture.sand + horizon.texture.silt + horizon.texture.clay) - 1.0) <= 0.02)
         {
-            horizon.texture.sand *= 100;
-            horizon.texture.silt *= 100;
-            horizon.texture.clay *= 100;
+            horizon.texture.sand *= 100.0;
+            horizon.texture.silt *= 100.0;
+            horizon.texture.clay *= 100.0;
         }
 
         // texture
@@ -1120,12 +1234,19 @@ namespace soil
             return false;
         }
 
+        if (horizon.texture.classUSDA < 1 || horizon.texture.classUSDA >= int(textureClassList.size()))
+        {
+            errorStr = "textureClassList out of range for USDA class";
+            return false;
+        }
+
         horizon.texture.classNameUSDA = textureClassList[horizon.texture.classUSDA].classNameUSDA;
         horizon.texture.classNL = soil::getNLTextureClass(horizon.texture);
 
         // coarse fragments: from percentage to fraction [0-1]
-        if (horizon.dbData.coarseFragments != NODATA
-            && horizon.dbData.coarseFragments >= 0 && horizon.dbData.coarseFragments < 100)
+        if (!isEqual(horizon.dbData.coarseFragments, NODATA) &&
+            horizon.dbData.coarseFragments >= 0.
+            && horizon.dbData.coarseFragments < 100.)
         {
             horizon.coarseFragments = horizon.dbData.coarseFragments / 100.0;
         }
@@ -1136,8 +1257,9 @@ namespace soil
         }
 
         // organic matter: from percentage to fraction [0-1]
-        if (horizon.dbData.organicMatter != NODATA
-            && horizon.dbData.organicMatter >= 0 && horizon.dbData.organicMatter < 100)
+        if (!isEqual(horizon.dbData.organicMatter, NODATA) &&
+            horizon.dbData.organicMatter >= 0.0
+            && horizon.dbData.organicMatter < 100.0)
         {
             horizon.organicMatter = horizon.dbData.organicMatter / 100.0;
         }
@@ -1235,24 +1357,26 @@ namespace soil
         // USCS: Unified Soil Classification System
         horizon.texture.classUSCS = getUSCSClass(horizon);
 
+        const bool hasValidUSCS = horizon.texture.classUSCS >= 1 &&
+                                  horizon.texture.classUSCS < int(geotechnicsClassList.size());
+
         // parameters for slope stability
-        if (horizon.dbData.effectiveCohesion != NODATA)
+        if (!isEqual(horizon.dbData.effectiveCohesion, NODATA))
         {
             horizon.effectiveCohesion = horizon.dbData.effectiveCohesion;
         }
-        else
+        else if (hasValidUSCS)
         {
-            if (horizon.texture.classUSCS >= 1 && horizon.texture.classUSCS <= 18)
-                horizon.effectiveCohesion = geotechnicsClassList[horizon.texture.classUSCS].effectiveCohesion;
+            horizon.effectiveCohesion = geotechnicsClassList[horizon.texture.classUSCS].effectiveCohesion;
         }
-        if (horizon.dbData.frictionAngle != NODATA)
+
+        if (!isEqual(horizon.dbData.frictionAngle, NODATA))
         {
             horizon.frictionAngle = horizon.dbData.frictionAngle;
         }
-        else
+        else if (hasValidUSCS)
         {
-            if (horizon.texture.classUSCS >= 1 && horizon.texture.classUSCS <= 18)
-                horizon.frictionAngle = geotechnicsClassList[horizon.texture.classUSCS].frictionAngle;
+            horizon.frictionAngle = geotechnicsClassList[horizon.texture.classUSCS].frictionAngle;
         }
 
         horizon.fieldCapacity = soil::getFieldCapacity(horizon.texture.clay, soil::KPA);
