@@ -28,7 +28,7 @@
     ftomei@arpae.it
 */
 
-#include <math.h>
+#include <cmath>
 #include <algorithm>
 
 #include "soil.h"
@@ -513,18 +513,19 @@ namespace soil
     }
 
 
-    // estimate soil particle density [g/cm3]
-    // from organic matter fraction [-]
+    /*!
+     * \brief estimate soil particle density [g cm-3] from organic matter fraction
+     * (Rühlmann et al., 2006)
+     * \param organicMatter: gravimetric organic matter fraction [kg kg-1], 0..1
+     */
     double estimateParticleDensity(double organicMatter)
     {
         if (isEqual(organicMatter, NODATA))
-        {
             organicMatter = MINIMUM_ORGANIC_MATTER;
-        }
 
         organicMatter = std::clamp(organicMatter, 0.0, 1.0);
 
-        /*! Driessen (1986) */
+        /*! Driessen (1986) old version */
         // return 1.0 / ((1.0 - organicMatter) / QUARTZ_DENSITY + organicMatter / 1.43);
 
         /*! Rühlmann et al. (2006) */
@@ -532,194 +533,193 @@ namespace soil
         constexpr double OM_DENSITY_INTERCEPT = 1.127;
         constexpr double OM_DENSITY_SLOPE = 0.373;
 
+        // organic matter particle density, increasing with organic matter content [g cm-3]
         const double organicDensity = OM_DENSITY_INTERCEPT + OM_DENSITY_SLOPE * organicMatter;
 
+        // harmonic mixing of mineral and organic phases
         return 1.0 / ((1.0 - organicMatter) / MINERAL_DENSITY
                       + organicMatter / organicDensity);
     }
 
 
-    // estimate total porosity from reference thetaS (textural class)
-    // and organic matter fraction
+    /*!
+     * \brief estimate total porosity [m3 m-3] from textural class refThetaS,
+     * corrected for organic matter above the reference value (Hamamoto et al., 2012)
+     * \return total porosity, or NODATA if refThetaS is missing
+     */
     double estimateRefTotalPorosity(const Crit3DHorizon &horizon)
     {
         const double refThetaS = horizon.vanGenuchten.refThetaS;
-
         if (isEqual(refThetaS, NODATA))
             return NODATA;
 
+        // gravimetric organic matter fraction [kg kg-1]
         double organicMatter = horizon.organicMatter;
-
         if (isEqual(organicMatter, NODATA))
             organicMatter = MINIMUM_ORGANIC_MATTER;
 
-        // organicMatter [-] fraction 0..1
         organicMatter = std::clamp(organicMatter, 0.0, 1.0);
 
-        /*! Hamamoto et al. (2012) */
-        // Convert gravimetric OM to volumetric organic matter fraction (OMF)
-        // Hamamoto et al. (2012) assume rho_OM = 1.0 g cm-3
-        // and rho_mineral = 2.7 g cm-3 for this conversion
-        constexpr double OM_DENSITY = 1.0;
-        constexpr double MINERAL_DENSITY = 2.7;
+        // organic matter content implicitly represented by refThetaS
+        constexpr double REFERENCE_OM = 0.01;
 
-        // volumetric organic matter fraction [m3 m-3]
-        const double OMF = organicMatter / (organicMatter / OM_DENSITY
-                                            + (1.0 - organicMatter) / MINERAL_DENSITY);
+        // NOTE: Do not replace with estimateParticleDensity() (Rühlmann et al., 2006).
+        // 1.0 and 2.7 g cm-3 are nominal values required to match the empirical OMF
+        // calibration (Hamamoto et al., 2012), whereas Rühlmann's particle density
+        // is used for physical mass-volume conversions (bulk density <-> porosity).
+        constexpr double OM_DENSITY = 1.0;      // organic matter particle density [g cm-3]
+        constexpr double MINERAL_DENSITY = 2.7;   // mineral particle density [g cm-3]
 
-        // nonlinear increase with volumetric organic matter fraction
-        const double porosityIncrease = 0.5 * OMF / (1.3 + OMF);
+        // porosity increase as a function of the gravimetric organic matter fraction w
+        auto porosityIncrease = [&](double w)
+        {
+            // volumetric organic matter fraction of the solid phase [m3 m-3]
+            const double vOM  = w / OM_DENSITY;
+            const double vMin = (1.0 - w) / MINERAL_DENSITY;
+            const double OMF  = vOM / (vOM + vMin);
 
-        return std::min(1.0, refThetaS + porosityIncrease);
+            // nonlinear increase with OMF
+            return 0.5 * OMF / (1.3 + OMF);   // TODO: verify against Hamamoto et al. (2012)
+        };
+
+        // porosity change due to organic matter above the reference value
+        const double delta = porosityIncrease(organicMatter) - porosityIncrease(REFERENCE_OM);
+
+        const double refPorosity = refThetaS / (1.0 - TRAPPED_AIR_FRACTION);
+        const double minPorosity = std::min(refPorosity, MAX_POROSITY);
+        return std::clamp(refPorosity + delta, minPorosity, MAX_POROSITY);
     }
 
 
-    // Estimate bulk density  [g cm-3]
-    // from total porosity    [m3 m-3]
+    /*!
+     * \brief estimate bulk density [g cm-3] from total porosity [m3 m-3] and particle density
+     * if totalPorosity is NODATA, it is estimated from the horizon and corrected for depth
+     * \return bulk density, or NODATA if porosity cannot be estimated
+     */
     double estimateBulkDensity(const Crit3DHorizon &horizon, double totalPorosity)
     {
-        const bool hasPorosityInput = ! isEqual(totalPorosity, NODATA);
+        constexpr double REFERENCE_DEPTH = 0.3;    // depth where compaction starts [m]
+        constexpr double MAX_DEPTH       = 2.0;    // depth where correction stops increasing [m]
+        constexpr double DEPTH_COEFF     = 0.04;   // empirical compaction coefficient [m-1]
 
-        if (! hasPorosityInput )
+        if (isEqual(totalPorosity, NODATA))
         {
             totalPorosity = estimateRefTotalPorosity(horizon);
-
             if (isEqual(totalPorosity, NODATA))
                 return NODATA;
+
+            // empirical depth correction: increasing compaction below REFERENCE_DEPTH
+            // applied to porosity, so that porosity and bulk density stay consistent
+            const double depth = (horizon.upperDepth + horizon.lowerDepth) * 0.5;              // [m]
+            const double effectiveDepth = std::clamp(depth, REFERENCE_DEPTH, MAX_DEPTH);
+            const double correctionFactor = 1.0 + DEPTH_COEFF * (effectiveDepth - REFERENCE_DEPTH);
+
+            // equivalent to multiplying bulk density by correctionFactor
+            totalPorosity = 1.0 - (1.0 - totalPorosity) * correctionFactor;
         }
 
-        totalPorosity = std::clamp(totalPorosity, 0.0, 1.0);
+        totalPorosity = std::clamp(totalPorosity, MIN_POROSITY, MAX_POROSITY);
 
-        const double particleDensity = estimateParticleDensity(horizon.organicMatter);
-
-        if (isEqual(particleDensity, NODATA) || particleDensity <= 0.0)
+        const double particleDensity = estimateParticleDensity(horizon.organicMatter);   // [g cm-3]
+        if (particleDensity <= 0.0)
             return NODATA;
 
-        double bulkDensity = (1 - totalPorosity) * particleDensity;
-
-        // Empirical depth correction for estimated bulk density
-        // This represents increasing soil compaction below 30 cm
-        // The correction is applied only when porosity is estimated
-        if (! hasPorosityInput)
-        {
-            const double REFERENCE_DEPTH = 0.3;                                         // [m]
-            const double depth = (horizon.upperDepth + horizon.lowerDepth) * 0.5;       // [m]
-
-            const double depthCoeff = std::max(0.0, (depth - REFERENCE_DEPTH) * 0.05);  // [-]
-            const double correctionFactor = 1.0 + depthCoeff;
-
-            bulkDensity *= correctionFactor;
-        }
-
-        return bulkDensity;
+        return (1.0 - totalPorosity) * particleDensity;
     }
 
 
+    /*!
+     * \brief estimate total porosity [m3 m-3] from bulk density [g cm-3] and particle density
+     * \return total porosity, or NODATA if bulk density is missing or invalid
+     */
     double estimateTotalPorosity(const Crit3DHorizon &horizon, double bulkDensity)
     {
-        if (isEqual(bulkDensity, NODATA))
+        if (isEqual(bulkDensity, NODATA) || bulkDensity <= 0.0)
             return NODATA;
 
         const double particleDensity = estimateParticleDensity(horizon.organicMatter);
 
-        if (isEqual(particleDensity, NODATA) || particleDensity <= 0.0)
+        if (particleDensity <= 0.0)
             return NODATA;
 
-        const double totalporosity = 1.0 - (bulkDensity / particleDensity);
+        const double totalPorosity = 1.0 - (bulkDensity / particleDensity);
 
-        return std::clamp(totalporosity, 0.0, 1.0);
+        return std::clamp(totalPorosity, MIN_POROSITY, MAX_POROSITY);
     }
 
 
-    // Return parameter delta [-] for Assouline (2006) equation
-    // Modeling the Relationship between Soil Bulk Density and the Hydraulic Conductivity Function
+    /*!
+     * \brief return parameter delta [-] of Assouline (2006) bulk density - hydraulic conductivity model
+     * \param textureClass: USDA texture class (1 = sand ... 12 = clay)
+     * \return delta, or NODATA if textureClass is out of range
+     */
     double getAssoulineDelta(int textureClass)
     {
-        switch (textureClass)
-        {
-        case 1:  // sand
-            return 5.0;
+        // delta per USDA class, interpolated from ranges in Assouline (2006):
+        // sand 4-6 (calibrated sand: 5), loamy soils 2-4; clay classes extrapolated
+        static constexpr double DELTA[12] =
+            {
+                5.0,    //  1 sand
+                4.5,    //  2 loamy sand
+                3.5,    //  3 sandy loam
+                3.5,    //  4 silt loam
+                3.0,    //  5 loam
+                3.5,    //  6 silt
+                3.5,    //  7 sandy clay loam
+                3.0,    //  8 silty clay loam
+                3.0,    //  9 clay loam
+                3.5,    // 10 sandy clay
+                3.0,    // 11 silty clay
+                3.0     // 12 clay
+            };
 
-        case 2:  // loamy sand
-            return 4.5;
-
-        case 3:  // sandy loam
-            return 3.0;
-
-        case 4:  // silty loam
-            return 3.5;
-
-        case 5:  // loam
-            return 3.0;
-
-        case 6:  // silt
-            return 3.5;
-
-        case 7:  // sandy clay loam
-            return 4.0;
-
-        case 8:  // silty clay loam
-            return 3.5;
-
-        case 9:  // clay loam
-            return 3.0;
-
-        case 10: // sandy clay
-            return 4.0;
-
-        case 11: // silty clay
-            return 3.0;
-
-        case 12: // clay
-            return 3.0;
-
-        default:
+        if ((textureClass < 1) || textureClass > 12)
             return NODATA;
-        }
+
+        return DELTA[textureClass - 1];
     }
 
 
-    // Estimate saturated conductivity Ksat [cm day-1]
-    // from total porosity    [m3 m-3]
+    /*!
+    * \brief estimate saturated hydraulic conductivity [cm day-1] from saturated water content [m3 m-3],
+    * scaling the reference kSat with Assouline (2006), assuming constant particle density
+    * \return kSat, or NODATA if inputs are missing or invalid
+    */
     double estimateSaturatedConductivity(const Crit3DHorizon &horizon, double totalPorosity)
     {
-        if (isEqual(totalPorosity, NODATA) || totalPorosity <= 0.0)         // [m3 m-3]
+        constexpr double MIN_KSAT_RATIO = 0.01;             // cap on empirical decrease [-]
+        constexpr double MAX_KSAT_RATIO = 50.0;             // cap on empirical increase [-]
+
+        if (isEqual(totalPorosity, NODATA) || totalPorosity <= 0.0)
             return NODATA;
 
-        const double refKSat = horizon.waterConductivity.kSat;              // [cm day-1]
+        const double refKSat = horizon.waterConductivity.kSat;               // [cm day-1]
         if (isEqual(refKSat, NODATA) || refKSat <= 0.0)
             return NODATA;
 
-        double refTotalPorosity = horizon.vanGenuchten.refThetaS;     // [m3 m-3]
+        // reference porosity: must correspond to the state at which refKSat is defined
+        double refTotalPorosity = horizon.vanGenuchten.refThetaS;            // [m3 m-3]
         if (isEqual(refTotalPorosity, NODATA) || refTotalPorosity <= 0.0)
             return NODATA;
 
-        // Avoid numerical singularities
-        totalPorosity = std::clamp(totalPorosity, 0.001, 0.999);
-        refTotalPorosity = std::clamp(refTotalPorosity, 0.001, 0.999);
-
-        const double porosityRatio = totalPorosity / refTotalPorosity;
-        // rho_c / rho = (1 - n_c) / (1 - n)
-        // assuming constant particle density
-        const double bulkDensityRatio = (1.0 - totalPorosity) / (1.0 - refTotalPorosity);
-
-        /*! Assouline (2006)
-        *  Modeling the Relationship between Soil Bulk Density
-        *  and the Hydraulic Conductivity Function.
-        *
-        *  The power parameter delta is related to soil texture
-        */
-        const double delta = getAssoulineDelta(horizon.texture.classUSDA);
+        const double delta = getAssoulineDelta(horizon.texture.classUSDA);   // [-]
         if (isEqual(delta, NODATA))
             return NODATA;
 
-        double kSatRatio = std::pow(porosityRatio, 3.0) *
-                           std::pow(bulkDensityRatio, delta - 7.0);
+        totalPorosity = std::clamp(totalPorosity / (1. - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
+        refTotalPorosity = std::clamp(refTotalPorosity / (1. - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
 
-        // Avoid unrealistically large empirical increases
-        kSatRatio = std::min(kSatRatio, 100.0);
+        // n_c / n
+        const double porosityRatio = totalPorosity / refTotalPorosity;
 
-        return refKSat * kSatRatio;
+        // rho_c / rho = (1 - n_c) / (1 - n), at constant particle density
+        const double bulkDensityRatio = (1.0 - totalPorosity) / (1.0 - refTotalPorosity);
+
+        // Assouline (2006): Ksc/Ks = (n_c/n)^3 * (rho_c/rho)^(delta - 7)
+        const double kSatRatio = porosityRatio * porosityRatio * porosityRatio
+                                 * std::pow(bulkDensityRatio, delta - 7.0);
+
+        return refKSat * std::clamp(kSatRatio, MIN_KSAT_RATIO, MAX_KSAT_RATIO);
     }
 
 
@@ -926,7 +926,7 @@ namespace soil
         if (signPsi >= 0.0)
             return 1.0;
 
-        const double psi = fabs(signPsi);
+        const double psi = std::fabs(signPsi);
         if (psi <=  horizon.vanGenuchten.he)
             return 1.0;
 
@@ -949,26 +949,6 @@ namespace soil
 
         const double theta = Se * (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR) + horizon.vanGenuchten.thetaR;
         return theta;
-    }
-
-
-    // integral of y^(p-1) * (1-y)^(-1/n) from 0 to Y, for Y < 1
-    // substitution t = y^p removes the singularity in y = 0 (Simpson rule)
-    static double mualemIntegral(double Y, double p, double n)
-    {
-        constexpr int N = 64;                       // even number of intervals
-        const double T = std::pow(Y, p);
-        const double h = T / N;
-
-        double sum = 0.;
-        for (int i = 0; i <= N; i++)
-        {
-            const double t = i * h;
-            const double f = std::pow(1. - std::pow(t, 1. / p), -1. / n);
-            const double w = (i == 0 || i == N) ? 1. : ((i % 2 == 1) ? 4. : 2.);
-            sum += w * f;
-        }
-        return sum * h / (3. * p);
     }
 
 
@@ -999,16 +979,14 @@ namespace soil
         {
             // restricted case: closed form
             const double numerator = 1.0 - std::pow(1.0 - std::pow(Se * sc, 1.0 / m), m);
-            const double denominator = 1.0 - std::pow(1.0 - std::pow(sc, 1.0 / m), m);
-            relativeTerm = numerator / denominator;
+            relativeTerm = numerator / horizon.waterConductivity.denominator_closed;
         }
         else
         {
             // free m: ratio of incomplete beta functions B(Y; m + 1/n, 1 - 1/n)
             const double p = m + 1. / n;
-            const double numerator = mualemIntegral(std::pow(Se * sc, 1. / m), p, n);
-            const double denominator = mualemIntegral(std::pow(sc, 1. / m), p, n);
-            relativeTerm = numerator / denominator;
+            const double numerator = interpolation::mualemIntegral(std::pow(Se * sc, 1. / m), p, n);
+            relativeTerm = numerator / horizon.waterConductivity.denominator_free;
         }
 
         return horizon.waterConductivity.kSat * std::pow(Se, horizon.waterConductivity.l) * std::pow(relativeTerm, 2.0);
@@ -1335,7 +1313,7 @@ namespace soil
         else
         {
             if (hasValidThetaSat)
-                horizon.bulkDensity = soil::estimateBulkDensity(horizon, horizon.dbData.thetaSat);
+                horizon.bulkDensity = soil::estimateBulkDensity(horizon, horizon.dbData.thetaSat / (1.0 - TRAPPED_AIR_FRACTION));
             else
                 horizon.bulkDensity = soil::estimateBulkDensity(horizon, NODATA);
         }
@@ -1347,8 +1325,17 @@ namespace soil
         }
         else
         {
+            horizon.vanGenuchten.thetaS = NODATA;
+
             // theta sat from bulk density
-            horizon.vanGenuchten.thetaS = soil::estimateTotalPorosity(horizon, horizon.bulkDensity);
+            const double totalPorosity = soil::estimateTotalPorosity(horizon, horizon.bulkDensity);
+
+            if (!isEqual(totalPorosity, NODATA))
+            {
+                const double satPorosity = totalPorosity * (1.0 - TRAPPED_AIR_FRACTION);
+                horizon.vanGenuchten.thetaS = std::clamp(satPorosity, MIN_POROSITY, MAX_POROSITY);
+            }
+
         }
 
         // water retention curve fitting
@@ -1359,10 +1346,25 @@ namespace soil
                 // bulk density from fitted theta sat
                 if (! hasValidBulkDensity)
                 {
-                    horizon.bulkDensity = soil::estimateBulkDensity(horizon, horizon.vanGenuchten.thetaS);
+                    horizon.bulkDensity = soil::estimateBulkDensity(horizon, horizon.vanGenuchten.thetaS / (1.0 - TRAPPED_AIR_FRACTION));
                 }
             }
         }
+
+        // Mualem denominators (always, after optional fitting)
+        const double m = horizon.vanGenuchten.m;
+        const double n = horizon.vanGenuchten.n;
+        const double sc = horizon.vanGenuchten.sc;
+        const double Y = std::pow(sc, 1. / m);
+
+        horizon.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - Y, m);
+
+        const double p = m + 1. / n;
+        const double q = 1. - 1. / n;
+        if (Y >= 1.0 - EPSILON && q > 0.)
+            horizon.waterConductivity.denominator_free = std::tgamma(p) * std::tgamma(q) / std::tgamma(p + q);   // complete beta
+        else
+            horizon.waterConductivity.denominator_free = interpolation::mualemIntegral(Y, p, n);
 
         // Ksat = saturated water conductivity [cm day-1]
         double refKSat = soil::estimateSaturatedConductivity(horizon, horizon.vanGenuchten.thetaS);
@@ -1494,8 +1496,8 @@ namespace soil
             firstIndex = 1;
         }
 
-        // check nr values
-        if (nrValues < (nrParameters-2))
+        // check nr values (tollerato un grado di libertà)
+        if (nrValues < (nrParameters-1))
             return false;
 
         std::vector<double> x(nrValues, NODATA);
@@ -1521,13 +1523,13 @@ namespace soil
 
         // water content at saturation [m3 m-3]
         param[0] = horizon.vanGenuchten.thetaS;
-        pmin[0] = 0;
+        pmin[0] = horizon.vanGenuchten.thetaR;
         pmax[0] = 1;
 
         // water content residual [m3 m-3]
         param[1] = horizon.vanGenuchten.thetaR;
         pmin[1] = 0;
-        pmax[1] = std::max(0.1, horizon.vanGenuchten.thetaR*2);
+        pmax[1] = std::max(0.1, horizon.vanGenuchten.thetaR * 2);
 
         // air entry [kPa]
         param[2] = horizon.vanGenuchten.he;
@@ -1599,11 +1601,14 @@ namespace soil
                                              nrIterations, EPSILON, functionCode, x.data(), y.data(), signed(nrValues)) )
             return false;
 
+        // assign parameters
         horizon.vanGenuchten.thetaS = param[0];
         horizon.vanGenuchten.thetaR = param[1];
+
         horizon.vanGenuchten.he = param[2];
         horizon.vanGenuchten.alpha = param[3];
         horizon.vanGenuchten.n = param[4];
+
         if (fittingOptions.mRestriction)
         {
             horizon.vanGenuchten.m = 1 - 1 / horizon.vanGenuchten.n;
@@ -1612,8 +1617,8 @@ namespace soil
         {
             horizon.vanGenuchten.m = param[5];
         }
-        horizon.vanGenuchten.sc = pow(1 + pow(horizon.vanGenuchten.alpha * horizon.vanGenuchten.he, horizon.vanGenuchten.n), -horizon.vanGenuchten.m);
 
+        horizon.vanGenuchten.sc = pow(1 + pow(horizon.vanGenuchten.alpha * horizon.vanGenuchten.he, horizon.vanGenuchten.n), -horizon.vanGenuchten.m);
 
         return true;
     }

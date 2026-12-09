@@ -1,12 +1,17 @@
 #ifndef SOIL_H
 #define SOIL_H
 
+    #include "commonConstants.h"
+    #include "basicMath.h"
     #include <string>
     #include <vector>
 
     namespace soil {
 
-        constexpr double MINIMUM_ORGANIC_MATTER = 0.005;    /*!< [-] organic matter fraction */
+        constexpr double MINIMUM_ORGANIC_MATTER = 0.005;    /*!< [-] organic matter fraction  */
+        constexpr double MIN_POROSITY = 0.05;               /*!< physical lower bound for soil [m3 m-3]  */
+        constexpr double MAX_POROSITY = 0.95;               /*!< physical upper bound for soil [m3 m-3]  */
+        constexpr double TRAPPED_AIR_FRACTION = 0.05;       /*!< [-] fraction of total porosity remaining air-filled at saturation */
 
         enum units {METER, KPA, CM};
 
@@ -167,7 +172,13 @@
             Crit3DHorizon();
 
             /*! \return [-] fraction of fine soil (1 - coarse fragments) */
-            double getSoilFraction() const { return (1.0 - coarseFragments); }
+            double getSoilFraction() const
+            {
+                if(isEqual(coarseFragments, NODATA))
+                    return 1.0;
+                else
+                    return (1.0 - coarseFragments);
+            }
         };
 
 
