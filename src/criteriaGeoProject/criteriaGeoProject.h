@@ -1,7 +1,7 @@
 #ifndef CRITERIA_GEO_PROJECT_H
 #define CRITERIA_GEO_PROJECT_H
 
-    #define CRITERIA_GEO_VERSION "v2.0.8 (2026.11)"
+    #define CRITERIA_GEO_VERSION "v2.1.0 (2026.12)"
 
     #ifndef GIS_H
         #include "gis.h"
