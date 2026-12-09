@@ -12,7 +12,7 @@ QT -= gui
 QT += sql xml
 
 TEMPLATE = app
-VERSION = 2.0.8
+VERSION = 2.1.0
 QMAKE_TARGET_COPYRIGHT = "\\251 2026 ARPAE ER - Climate Observatory"
 
 CONFIG += console

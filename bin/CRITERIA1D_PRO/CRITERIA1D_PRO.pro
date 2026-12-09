@@ -8,11 +8,11 @@
 QT       += widgets charts sql xml printsupport
 
 TEMPLATE = app
-VERSION = 2.0.8
+VERSION = 2.1.0
 QMAKE_TARGET_COPYRIGHT = "\\251 2026 ARPAE ER - Climate Observatory"
 
 CONFIG += debug_and_release
-CONFIG += c++11 c++14 c++17
+CONFIG += c++17
 
 DEFINES += _CRT_SECURE_NO_WARNINGS
 
