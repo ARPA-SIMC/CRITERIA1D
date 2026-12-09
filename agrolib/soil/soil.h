@@ -114,6 +114,8 @@
         public:
             double kSat;                    /*!<   [cm day-1] saturated conductivity  */
             double l;                       /*!<   [-] tortuosity parameter (Van Genuchten - Mualem)  */
+            double denominator_closed;      /*!<   [-] denominator Mualem closed form */
+            double denominator_free;        /*!<   [-] denominator Mualem free parameters */
 
             Crit3DWaterConductivity();
         };

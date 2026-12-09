@@ -139,6 +139,8 @@ namespace soil
     {
         kSat = NODATA;
         l = NODATA;
+        denominator_free = NODATA;
+        denominator_closed = NODATA;
     }
 
 
@@ -391,17 +393,14 @@ namespace soil
 
     /*!
      * \brief getUSCSClass
-     * estimates the Unified Soil Classification System (USCS) class of a horizon
-     * from USDA texture, coarse fragments and organic matter.
-     * Main assumptions:
-     * - USCS fines (< 0.075 mm) estimated from USDA fines (< 0.05 mm), log-normal PSD fit (k = 0.15)
-     * - USCS gravel (> 4.75 mm) = 2/3 of USDA coarse fragments (> 2 mm), D_max ~25 mm
-     * - plasticity approximated by clay content (clay >= 20%: clayey fines; clay >= 35%: CH)
-     * - organic matter (ISO 14688-2): > 6% organic fine soils (OL/OH), > 20% organic coarse soils (OL)
-     * - gradation not available: GW/SP used for clean gravels/sands
-     * Conservative approximation, intended for regional-scale slope stability modelling.
+     * estimates the USCS class of a horizon from USDA texture, coarse fragments and organic matter.
+     * Conservative approximation for regional-scale slope stability modelling:
+     * - USCS fines and gravel derived from USDA fractions (k = 0.15; gravel = 2/3 of coarse fragments)
+     * - plasticity from clay/(silt+clay) in coarse soils, from clay content in fine soils
+     * - organic soils (ISO 14688-2): OM > 6% (fine soils), > 20% or > 6% with fines >= 25% (coarse soils)
+     * - no gradation/Atterberg data: GW, SW, MH never assigned
      * \param horizon: texture [%], coarseFragments [-] 0-1, organicMatter [-] 0-1
-     * \return USCS class index [1-18], NODATA if texture or coarse fragments are invalid
+     * \return USCS class index [1-18], NODATA if input is invalid
      */
     int getUSCSClass(const Crit3DHorizon &horizon)
     {
@@ -422,10 +421,17 @@ namespace soil
         const double sandPerc = sand * 100. / total;
         const double soilFraction = horizon.getSoilFraction();
 
+        const double finesUSDA = (silt + clay) * 100. / total;
+
+        // clay fraction of USDA fines (< 0.05 mm) [-], plasticity proxy of fines
+        const double clayInFines = (finesUSDA > 0.) ? (clayPerc / finesUSDA) : 0.;
+        // indicative thresholds: < 0.20 silty fines, 0.20-0.30 borderline, >= 0.30 clayey fines
+        const bool isClayeyFines = (clayInFines >= 0.30);
+        const bool isSiltyClayey = (clayInFines >= 0.20) && !isClayeyFines;
+
         // USCS fines (< 0.075 mm) from USDA fines (< 0.05 mm) [%]
         // empirical, fitted on a log-normal PSD over the USDA triangle
         const double k = 0.15;
-        const double finesUSDA = (silt + clay) * 100. / total;
         const double finesUSCS = finesUSDA + k * sandPerc * finesUSDA / 100.;
 
         // [-] fractions of the whole soil
@@ -440,10 +446,9 @@ namespace soil
         // COARSE grained soils
         if (coarseFraction > 0.5)
         {
-            // USCS has no organic coarse group: high organic matter
-            // controls the mechanical behaviour -> OL (conservative)
-            if (isHighOrganic)
-                return 16;                          // OL
+            // high OM, or medium OM with abundant fine matrix (>= 25%): organic matrix controls behaviour
+            if (isHighOrganic || (isMediumOrganic && fineFraction >= 0.25))
+                return 16;                          // OL (cautelativo)
 
             // assumption: 2/3 of USDA coarse fragments (> 2 mm) are USCS gravel (> 4.75 mm)
             // equal to D_max ~25 mm
@@ -453,17 +458,25 @@ namespace soil
             {
                 // GRAVELS
                 if (fineFraction < 0.05)
-                    return 1;                       // GW (also GP)
+                    return 2;                           // GP (also GW), conservative
                 if (fineFraction < 0.12)
-                    return 5;                       // GP-GM
-                return (clayPerc >= 20.) ? 4 : 3;   // GC : GM
+                    return 5;                           // GP-GM (also GP-GC)
+                if (isClayeyFines)
+                    return 4;                           // GC
+                if (isSiltyClayey)
+                    return 6;                           // GC-GM
+                return 3;                               // GM
             }
             else
             {
                 // SANDS
                 if (fineFraction < 0.12)
-                    return 8;                       // SP (also SW)
-                return (clayPerc >= 20.) ? 10 : 9;  // SC : SM
+                    return 8;                           // SP (also SW, SP-SM, SP-SC)
+                if (isClayeyFines)
+                    return 10;                          // SC
+                if (isSiltyClayey)
+                    return 11;                          // SC-SM
+                return 9;                               // SM
             }
         }
 
@@ -939,13 +952,32 @@ namespace soil
     }
 
 
+    // integral of y^(p-1) * (1-y)^(-1/n) from 0 to Y, for Y < 1
+    // substitution t = y^p removes the singularity in y = 0 (Simpson rule)
+    static double mualemIntegral(double Y, double p, double n)
+    {
+        constexpr int N = 64;                       // even number of intervals
+        const double T = std::pow(Y, p);
+        const double h = T / N;
+
+        double sum = 0.;
+        for (int i = 0; i <= N; i++)
+        {
+            const double t = i * h;
+            const double f = std::pow(1. - std::pow(t, 1. / p), -1. / n);
+            const double w = (i == 0 || i == N) ? 1. : ((i % 2 == 1) ? 4. : 2.);
+            sum += w * f;
+        }
+        return sum * h / (3. * p);
+    }
+
+
     /*!
      * \brief Compute hydraulic conductivity from degree of saturation
-     * \brief using Mualem equation for modified Van Genuchten model
+     * \brief using Mualem equation for modified Van Genuchten model (Ippisch et al., 2006)
+     * closed form if m = 1 - 1/n, incomplete beta function (numerical) if m is free
      * \param Se: degree of saturation      [-]
-     * \param horizon: pointer to Crit3DHorizon class
      * \return hydraulic conductivity       [cm day-1]
-     * \warning very low values are possible (es: 10^12)
      */
     double waterConductivity(double Se, const Crit3DHorizon &horizon)
     {
@@ -953,21 +985,33 @@ namespace soil
             return NODATA;
 
         if (Se >= 1.)
-            return(horizon.waterConductivity.kSat);
+            return horizon.waterConductivity.kSat;
 
         if (Se <= 0.0)
             return 0.0;
 
-        Se = std::clamp(Se, 0.0, 1.0);
-
         const double m  = horizon.vanGenuchten.m;
+        const double n  = horizon.vanGenuchten.n;
         const double sc = horizon.vanGenuchten.sc;
 
-        const double numerator = 1.0 - pow(1.0 - pow(Se * sc, 1.0 / m), m);
-        const double denominator = 1.0 - pow(1.0 - pow(sc, 1.0 / m), m);
-        const double relativeTerm = numerator / denominator;
+        double relativeTerm;
+        if (std::fabs(m - (1. - 1. / n)) < EPSILON)
+        {
+            // restricted case: closed form
+            const double numerator = 1.0 - std::pow(1.0 - std::pow(Se * sc, 1.0 / m), m);
+            const double denominator = 1.0 - std::pow(1.0 - std::pow(sc, 1.0 / m), m);
+            relativeTerm = numerator / denominator;
+        }
+        else
+        {
+            // free m: ratio of incomplete beta functions B(Y; m + 1/n, 1 - 1/n)
+            const double p = m + 1. / n;
+            const double numerator = mualemIntegral(std::pow(Se * sc, 1. / m), p, n);
+            const double denominator = mualemIntegral(std::pow(sc, 1. / m), p, n);
+            relativeTerm = numerator / denominator;
+        }
 
-        return (horizon.waterConductivity.kSat * pow(Se, horizon.waterConductivity.l) * pow(relativeTerm, 2.0));
+        return horizon.waterConductivity.kSat * std::pow(Se, horizon.waterConductivity.l) * std::pow(relativeTerm, 2.0);
     }
 
 
@@ -1569,6 +1613,7 @@ namespace soil
             horizon.vanGenuchten.m = param[5];
         }
         horizon.vanGenuchten.sc = pow(1 + pow(horizon.vanGenuchten.alpha * horizon.vanGenuchten.he, horizon.vanGenuchten.n), -horizon.vanGenuchten.m);
+
 
         return true;
     }
