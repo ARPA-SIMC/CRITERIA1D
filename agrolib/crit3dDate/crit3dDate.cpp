@@ -120,56 +120,6 @@ Crit3DDate::Crit3DDate(const std::string &myDate)
 }
 
 
-void Crit3DDate::setDate(int myDay, int myMonth, int myYear)
-{
-    day = myDay; month = myMonth; year = myYear;
-}
-
-
-bool operator == (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day == myDate2.day );
-}
-
-
-bool operator != (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ! ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day == myDate2.day );
-}
-
-
-bool operator > (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year > myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day > myDate2.day ));
-}
-
-
-bool operator >= (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ( myDate1.year > myDate2.year ||
-           ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-           ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day >= myDate2.day ));
-}
-
-
-bool operator < (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year < myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day < myDate2.day ));
-}
-
-
-bool operator <= (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year < myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day <= myDate2.day ));
-}
-
-
 Crit3DDate& operator ++ (Crit3DDate& myDate)
 {
     if (myDate.day >= 1 && (myDate.day < 28 || myDate.day < getDaysInMonth(myDate.month, myDate.year)))
@@ -251,36 +201,6 @@ int64_t Crit3DDate::daysTo(const Crit3DDate& newDate) const
 }
 
 
-int64_t daysTo(const Crit3DDate& firstDate, const Crit3DDate& lastDate)
-{
-    const int64_t j1 = getJulianDay(firstDate.day, firstDate.month, firstDate.year);
-    const int64_t j2 = getJulianDay(lastDate.day, lastDate.month, lastDate.year);
-    return j2-j1;
-}
-
-
-Crit3DDate maxDate(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    if  ( myDate1.year > myDate2.year ||
-        ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-        ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day > myDate2.day ))
-        return myDate1;
-    else
-        return myDate2;
-}
-
-
-Crit3DDate minDate(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    if  ( myDate1.year < myDate2.year ||
-        ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-        ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day < myDate2.day ))
-        return myDate1;
-    else
-        return myDate2;
-}
-
-
 // NOTE: doyOffset is 0-based here (doyOffset = 0 -> 1 January), unlike getDateFromDoy (1-based).
 Crit3DDate getDateFromDoyGeneric(int year, int doyOffset)
 {
@@ -306,25 +226,6 @@ Crit3DDate getDateFromDoy(int year, int doy)
     const int day = doy - table[month - 1];
 
     return {day, month, year};
-}
-
-
-void Crit3DDate::setNullDate()
-{
-    day = 0;
-    month = 0;
-    year = 0;
-}
-
-bool Crit3DDate::isNullDate() const
-{
-    return (day == 0 && month == 0 && year == 0);
-}
-
-
-int64_t difference(const Crit3DDate &firstDate, const Crit3DDate &lastDate)
-{
-    return firstDate.daysTo(lastDate);
 }
 
 

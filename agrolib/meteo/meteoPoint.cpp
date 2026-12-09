@@ -24,7 +24,7 @@
 */
 
 
-#include <math.h>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
@@ -73,8 +73,8 @@ namespace {
 
 Crit3DMeteoPoint::Crit3DMeteoPoint()
 {
-    this->topographicDistanceMap = nullptr;
-    this->clear();
+    topographicDistanceMap = nullptr;
+    clear();
 }
 
 void Crit3DMeteoPoint::clear()
