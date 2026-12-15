@@ -1248,8 +1248,9 @@ int Crit1DProject::computeAllUnits()
             // check crop class
             compUnitList[i].idCrop = getIdCropFromClass(dbCrop, "crop_class", "id_class",
                                                          compUnitList[i].idCropClass, projectError);
-            if (compUnitList[i].idCrop == "")
+            if (compUnitList[i].idCrop.isEmpty())
             {
+                // if the crop class is missing, idCropClass corresponds to ID_CROP
                 compUnitList[i].idCrop = compUnitList[i].idCropClass;
             }
 
