@@ -2095,7 +2095,7 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
         {
             return ERROR_XMLGRIDMETEO_OBSERVED;
         }
-        if (! observedMeteoGrid->openDatabase(projectError, "observed"))
+        if (! observedMeteoGrid->openDatabase(projectError))
         {
             return ERROR_DBMETEO_OBSERVED;
         }
@@ -2140,7 +2140,7 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
             {
                 return ERROR_XMLGRIDMETEO_FORECAST;
             }
-            if (! forecastMeteoGrid->openDatabase(projectError, "forecast"))
+            if (! forecastMeteoGrid->openDatabase(projectError))
             {
                 return ERROR_DBMETEO_FORECAST;
             }
