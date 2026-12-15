@@ -6,7 +6,7 @@
 #include <qdatetime.h>
 #include "graphFunctions.h"
 
-#define HEAT1D_VERSION "HEAT 1D  V1.2 (2016.10)"
+#define HEAT1D_VERSION "HEAT 1D  V2.0 (2026.12)"
 
 class meteo
 {
