@@ -72,7 +72,7 @@ cp -a deploy/appimage/usr/share/CRITERIA1D %{buildroot}/%{_datadir}/
 %{_datadir}/CRITERIA1D/*
 
 %changelog
-* Tue Dec 10 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.0-1
+* Tue Dec 15 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.0-1
 - Release 2.1.0
 
 * Thu Jun 25 2026 Fausto Tomei <ftomei@arpae.it> - 2.0.3-2
