@@ -950,7 +950,7 @@ void Criteria1DWidget::openMeteoDB(QString dbMeteoName, bool isMenu)
                 QMessageBox::critical(nullptr, "Error XML meteo grid", errorStr);
                 return;
             }
-            if (! myProject.observedMeteoGrid->openDatabase(errorStr, "observed"))
+            if (! myProject.observedMeteoGrid->openDatabase(errorStr))
             {
                 QMessageBox::critical(nullptr, "Error DB Grid", errorStr);
                 return;
