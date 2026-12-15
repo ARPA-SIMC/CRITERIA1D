@@ -3,7 +3,7 @@
 
 Name:           CRITERIA1D
 Version:        2.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        One-dimensional agro-hydrological model
 
 URL:            https://github.com/ARPA-SIMC/CRITERIA1D
@@ -72,6 +72,9 @@ cp -a deploy/appimage/usr/share/CRITERIA1D %{buildroot}/%{_datadir}/
 %{_datadir}/CRITERIA1D/*
 
 %changelog
+* Tue Dec 15 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.0-2
+- Release 2.1.0
+
 * Tue Dec 15 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.0-1
 - Release 2.1.0
 
