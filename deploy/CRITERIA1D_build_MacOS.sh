@@ -1,9 +1,10 @@
 #!/bin/bash
 
-# specify your Qt directory (replace "yourname")
+# specify your Qt directory
 QT_DIR=/Users/yourname/Qt/5.15.2/clang_64/bin
 QMAKE=$QT_DIR/qmake
 QDEPLOY=$QT_DIR/macdeployqt
+
 
 # build mapGraphics
 cd ../mapGraphics
@@ -86,8 +87,10 @@ cp -r ../DOC/img/saveButton.png CRITERIA1D/DOC/img
 cp -r ../DOC/img/updateButton.png CRITERIA1D/DOC/img
 cp -r ../DOC/img/textural_soil.png CRITERIA1D/DOC/img
 
-# copy soil data
 mkdir CRITERIA1D/DATA
+mkdir CRITERIA1D/DATA/PROJECT
+
+# copy soil data
 mkdir CRITERIA1D/DATA/SOIL
 cp -r ../DATA/SOIL/* CRITERIA1D/DATA/SOIL
 
@@ -97,7 +100,13 @@ cp -r ../DATA/SETTINGS/* CRITERIA1D/DATA/SETTINGS
 mkdir CRITERIA1D/DATA/TEMPLATE
 cp -r ../DATA/TEMPLATE/* CRITERIA1D/DATA/TEMPLATE
 
-# copy TEST project
-mkdir CRITERIA1D/DATA/PROJECT
+# copy Heat1D data
+mkdir CRITERIA1D/DATA/HEAT1D_EXPERIMENTS
+cp -r ../DATA/HEAT1D_EXPERIMENTS/* CRITERIA1D/DATA/HEAT1D_EXPERIMENTS
+
+# copy Test and Montue projects
 mkdir CRITERIA1D/DATA/PROJECT/test
 cp -r ../DATA/PROJECT/test/* CRITERIA1D/DATA/PROJECT/test
+mkdir CRITERIA1D/DATA/PROJECT/montue
+cp -r ../DATA/PROJECT/montue/* CRITERIA1D/DATA/PROJECT/montue
+
