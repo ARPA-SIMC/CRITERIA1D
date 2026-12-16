@@ -672,9 +672,10 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
         // vertical stress = perpendicular stress / cos(slope angle)
         const double cosSlope = 1. / std::sqrt(1. + unit.slope * unit.slope);       // [-]
 
-        double stressAbove = 0.;                                                    // [kPa]
-        bool isValid = true;
+        const double surfaceWater = soilLayers[0].waterContent / 1000.;             // [m]
+        double stressAbove = std::max(0., surfaceWater) * GRAVITY;                  // [kPa]
 
+        bool isValid = true;
         for (unsigned int l = 1; l < nrLayers; l++)
         {
             const double unitWeight = soilLayers[l].getUnitWeight();                // [kN m-3]
@@ -698,7 +699,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
                 rootCohesion = crop.roots.rootsAdditionalCohesion * rootDensNorm;
             }
 
-            // vertical stress at layer center [kPa]
+            // vertical stress [kPa]
             stressAbove += unitWeight * soilLayers[l].thickness;
             const double verticalStress = stressAbove / cosSlope;
 
