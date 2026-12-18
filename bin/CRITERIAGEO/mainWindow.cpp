@@ -65,6 +65,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    connect(ui->actionBreach_depressions, &QAction::triggered, this, &MainWindow::onActionBreach_depressionsTriggered);
     setWindowTitle("CRITERIA GEO  " + QString(CRITERIA_GEO_VERSION));
 
     isDoubleClick = false;
@@ -2569,4 +2570,18 @@ void MainWindow::on_action_Raster_map_algebra_triggered()
     updateMaps();
 }
 
+
+
+void MainWindow::onActionBreach_depressionsTriggered()
+{
+    bool isOk;
+    QString rasterFileName;
+
+    // select raster
+    gis::Crit3DRasterGrid *raster = selectRaster("Select raster", rasterFileName, isOk);
+    if (! isOk)
+        return;
+
+
+}
 

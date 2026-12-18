@@ -240,7 +240,6 @@
    <font>
     <family>Arial</family>
     <pointsize>10</pointsize>
-    <weight>50</weight>
     <bold>false</bold>
    </font>
   </property>
@@ -279,7 +278,6 @@
      <font>
       <family>Arial</family>
       <pointsize>10</pointsize>
-      <weight>50</weight>
       <bold>false</bold>
      </font>
     </property>
@@ -299,14 +297,6 @@
    </widget>
   </widget>
   <widget class="QMenuBar" name="menuBar">
-   <property name="geometry">
-    <rect>
-     <x>0</x>
-     <y>0</y>
-     <width>1280</width>
-     <height>19</height>
-    </rect>
-   </property>
    <property name="palette">
     <palette>
      <active>
@@ -614,10 +604,18 @@
     <addaction name="actionDelete_a_range_of_values_raster"/>
     <addaction name="separator"/>
    </widget>
+   <widget class="QMenu" name="menuWatershad">
+    <property name="title">
+     <string>Watershed</string>
+    </property>
+    <addaction name="actionExtract_basin"/>
+    <addaction name="actionBreach_depressions"/>
+   </widget>
    <addaction name="menuFile"/>
    <addaction name="menuRaster"/>
    <addaction name="menuShape"/>
    <addaction name="menuTools"/>
+   <addaction name="menuWatershad"/>
    <addaction name="menuSettings"/>
   </widget>
   <widget class="QStatusBar" name="statusBar"/>
@@ -784,6 +782,16 @@
   <action name="actionClipRaster_via_bounding_box">
    <property name="text">
     <string>via bounding box...</string>
+   </property>
+  </action>
+  <action name="actionExtract_basin">
+   <property name="text">
+    <string>Extract basin...</string>
+   </property>
+  </action>
+  <action name="actionBreach_depressions">
+   <property name="text">
+    <string>Breach depressions...</string>
    </property>
   </action>
  </widget>

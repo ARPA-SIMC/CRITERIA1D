@@ -77,6 +77,7 @@
 
         void on_actionAssign_shape_prevailing_value_raster_triggered();
 
+        void onActionBreach_depressionsTriggered();
 
     protected:
         /*!
