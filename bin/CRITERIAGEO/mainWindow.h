@@ -79,6 +79,8 @@
 
         void onActionBreach_depressionsTriggered();
 
+        void onActionExtract_basinTriggered();
+
     protected:
         /*!
          * \brief mouseReleaseEvent call moveCenter

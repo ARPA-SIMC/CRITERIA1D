@@ -25,9 +25,19 @@
 */
 
 #include <cmath>
+#include <memory>
+#include <QFileInfo>
 
+#include "commonConstants.h"
 #include "basicMath.h"
-
+#include "shapeUtilities.h"
+#include "utilities.h"
+#include "formInfo.h"
+#include "formText.h"
+#include "zonalStatistic.h"
+#include "watershed.h"
+#include "color.h"
+#include "gis.h"
 #include "formSelection.h"
 #include "dialogSelectField.h"
 #include "dialogUcmPrevailing.h"
@@ -35,13 +45,6 @@
 #include "dialogShapeAnomaly.h"
 #include "dialogOutputMap.h"
 #include "dialogDbfTable.h"
-#include "commonConstants.h"
-#include "shapeUtilities.h"
-#include "utilities.h"
-#include "formInfo.h"
-#include "formText.h"
-#include "gis.h"
-#include "zonalStatistic.h"
 
 
 #ifdef USE_GDAL
@@ -65,6 +68,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    connect(ui->actionExtract_basin, &QAction::triggered, this, &MainWindow::onActionExtract_basinTriggered);
     connect(ui->actionBreach_depressions, &QAction::triggered, this, &MainWindow::onActionBreach_depressionsTriggered);
     setWindowTitle("CRITERIA GEO  " + QString(CRITERIA_GEO_VERSION));
 
@@ -425,10 +429,10 @@ void MainWindow::contextMenuRequested(const QPoint &localPos)
         if (f.exec() != QDialog::Accepted)
             return;
 
-        const QString newValueStr = f.getText();
+        const QString text = f.getText().trimmed().replace(',', '.');
 
         bool isOk = false;
-        const float newValue = newValueStr.toFloat(&isOk);
+        const float newValue = text.toFloat(&isOk);
 
         if (!isOk)
         {
@@ -437,6 +441,8 @@ void MainWindow::contextMenuRequested(const QPoint &localPos)
         }
 
         rasterPointer->value[row][col] = newValue;
+
+        gis::updateMinMaxRasterGrid(rasterPointer);
 
         updateMaps();
         return;
@@ -2571,7 +2577,6 @@ void MainWindow::on_action_Raster_map_algebra_triggered()
 }
 
 
-
 void MainWindow::onActionBreach_depressionsTriggered()
 {
     bool isOk;
@@ -2579,9 +2584,75 @@ void MainWindow::onActionBreach_depressionsTriggered()
 
     // select raster
     gis::Crit3DRasterGrid *raster = selectRaster("Select raster", rasterFileName, isOk);
-    if (! isOk)
+    if (! isOk || raster == nullptr)
         return;
 
+    // fixed part: real embankments; proportional part: averaging artifacts on coarse cells
+    const float maxBreachDepth = std::max(5.f, float(0.05 * raster->header.cellSize));        // [m]
+    const int maxBreachLength = std::max(3, int(std::ceil(40. / raster->header.cellSize)));   // [cells]
+    float minElevation = 50;                                                            // [m]
 
+    FormText f("Minimum elevation [m] (empty = no limit)", QString::number(minElevation));
+    if (f.exec() != QDialog::Accepted)
+        return;
+
+    const QString text = f.getText().trimmed().replace(',', '.');
+    if (text.isEmpty())
+    {
+        minElevation = NODATA;
+    }
+    else
+    {
+        minElevation = text.toFloat(&isOk);
+        if (! isOk)
+        {
+            myProject.logWarning("Wrong number: " + f.getText());
+            return;
+        }
+    }
+
+    auto outputRaster = std::make_unique<gis::Crit3DRasterGrid>();
+    auto breachMap = std::make_unique<gis::Crit3DRasterGrid>();
+
+    std::string errorStr;
+    int nrBreached, nrNotBreached;
+    if (! gis::breachDepressions(*raster, *outputRaster, maxBreachDepth, maxBreachLength, minElevation,
+                                breachMap.get(), nrBreached, nrNotBreached, errorStr))
+    {
+        myProject.logError(QString::fromStdString(errorStr));
+        return;
+    }
+
+    myProject.logInfo(QString("Breached depressions: %1, not breached (left to filling): %2")
+                          .arg(nrBreached).arg(nrNotBreached));
+
+    if (nrBreached > 0)
+    {
+        const int utmZone = myProject.getGisSettings().utmZone;
+
+        setDTMScale(outputRaster->colorScale);
+        myProject.addRaster(outputRaster.release(), "breached DEM", utmZone);
+        addRasterObject(myProject.objectList.back());
+
+        setSurfaceWaterScale(breachMap->colorScale);
+        myProject.addRaster(breachMap.release(), "breach map", utmZone);
+        addRasterObject(myProject.objectList.back());
+    }
+
+    updateMaps();
+}
+
+
+void MainWindow::onActionExtract_basinTriggered()
+{
+    bool isOk;
+    QString rasterFileName;
+
+    // select raster
+    gis::Crit3DRasterGrid *raster = selectRaster("Select raster", rasterFileName, isOk);
+    if (! isOk || raster == nullptr)
+        return;
+
+    // TODO
 }
 
