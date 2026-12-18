@@ -16,7 +16,7 @@ QT    += core gui network widgets sql
 greaterThan(QT_MAJOR_VERSION, 5): QT += core5compat
 
 TEMPLATE = app
-VERSION = 2.1.0
+VERSION = 2.1.1
 QMAKE_TARGET_COPYRIGHT = "\\251 2026 ARPAE ER - Climate Observatory"
 
 CONFIG += debug_and_release

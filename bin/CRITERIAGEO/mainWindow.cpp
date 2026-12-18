@@ -2588,9 +2588,9 @@ void MainWindow::onActionBreach_depressionsTriggered()
         return;
 
     // fixed part: real embankments; proportional part: averaging artifacts on coarse cells
-    const float maxBreachDepth = std::max(5.f, float(0.05 * raster->header.cellSize));        // [m]
-    const int maxBreachLength = std::max(3, int(std::ceil(40. / raster->header.cellSize)));   // [cells]
-    float minElevation = 50;                                                            // [m]
+    const float maxBreachDepth = std::max(5.f, float(0.05 * raster->header.cellSize));          // [m]
+    const int maxBreachLength = std::max(3, int(std::ceil(40. / raster->header.cellSize)));     // [cells]
+    float minElevation = 50;                                                                    // [m]
 
     FormText f("Minimum elevation [m] (empty = no limit)", QString::number(minElevation));
     if (f.exec() != QDialog::Accepted)
