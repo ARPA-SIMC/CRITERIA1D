@@ -74,8 +74,7 @@ int main(int argc, char *argv[])
 
         #ifdef TEST_RESTART
             projectFileName = projectPath + "kiwifruit/kiwifruit_restart.ini";
-            myProject.firstSimulationDate = QDate::fromString("2001-06-01", "yyyy-MM-dd");
-            myProject.lastSimulationDate = QDate::fromString("2008-12-31", "yyyy-MM-dd");
+            myProject.firstSimulationDate = QDate::fromString("2015-06-01", "yyyy-MM-dd");
         #endif
 
         if (projectFileName.isEmpty())
