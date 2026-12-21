@@ -945,6 +945,9 @@ void Criteria1DWidget::openMeteoDB(QString dbMeteoName, bool isMenu)
     {
         if (isMenu)
         {
+            delete myProject.observedMeteoGrid;
+            myProject.observedMeteoGrid = new Crit3DMeteoGridDbHandler();
+
             if (! myProject.observedMeteoGrid->parseXMLGrid(dbMeteoName, errorStr))
             {
                 QMessageBox::critical(nullptr, "Error XML meteo grid", errorStr);
@@ -1094,6 +1097,17 @@ void Criteria1DWidget::on_actionExecuteCase()
     FormInfo formInfo;
     formInfo.start("Compute case: " + myProject.myCase.unit.idCase + "...", 0);
 
+    if (myProject.isSaveState())
+    {
+        // create db state
+        bool isOverWrite = false;
+        if (! myProject.createDbState(isOverWrite, myProject.projectError))
+        {
+            QMessageBox::critical(nullptr, "Error", "Error in create db state: " + myProject.projectError);
+            return;
+        }
+    }
+
     bool isOk = myProject.computeUnit(myProject.myCase.unit);
     formInfo.close();
 
@@ -1122,6 +1136,17 @@ void Criteria1DWidget::on_action_forceNumerical(bool isChecked)
 
 void Criteria1DWidget::on_actionChooseCase()
 {
+    struct RestoreState
+    {
+        Criteria1DWidget* w;
+        ~RestoreState()
+        {
+            w->firstYearListComboBox.blockSignals(false);
+            w->lastYearListComboBox.blockSignals(false);
+            w->_isRedraw = true;
+        }
+    } restoreGuard{this};
+
     _isRedraw = false;
     FormInfo formInfo;
     formInfo.showInfo("Load case: " + caseListComboBox.currentText());
@@ -1229,11 +1254,7 @@ void Criteria1DWidget::on_actionChooseCase()
         QMessageBox::critical(nullptr, "Error!", "Missing soil nr: " + soilNumber + "\n" + errorStr);
     }
 
-    firstYearListComboBox.blockSignals(false);
-    lastYearListComboBox.blockSignals(false);
-
     formInfo.close();
-
     _isRedraw = true;
     on_actionUpdate();
 }
@@ -1447,7 +1468,8 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
              }
 
             // store last Date
-            getLastDateGrid(myProject.dbMeteo, _meteoTableName, myProject.observedMeteoGrid->tableDaily().fieldTime,
+            if (! _yearList.isEmpty())
+                getLastDateGrid(myProject.observedMeteoGrid->db(), _meteoTableName, myProject.observedMeteoGrid->tableDaily().fieldTime,
                              _yearList[_yearList.size()-1], myProject.lastSimulationDate, errorStr);
         }
     }
@@ -1489,12 +1511,13 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
         }
 
         // store last Date
-        if (! getLastDateDbMeteo(myProject.dbMeteo, _meteoTableName,
+        if (! _yearList.isEmpty())
+            if (! getLastDateDbMeteo(myProject.dbMeteo, _meteoTableName,
                                 _yearList[_yearList.size()-1], myProject.lastSimulationDate, errorStr))
-        {
-            QMessageBox::critical(nullptr, "Error!", "Error in getLastDateDbMeteo: " + errorStr);
-            return;
-        }
+            {
+                QMessageBox::critical(nullptr, "Error!", "Error in getLastDateDbMeteo: " + errorStr);
+                return;
+            }
     }
 
     if (_yearList.size() == 1)
@@ -1913,14 +1936,16 @@ bool Criteria1DWidget::updateCrop()
         QMessageBox::critical(nullptr, "Error irrigation update", errorStr);
         return false;
     }
-    else if (irrigationVolumeValue->text() == "0")
+
+    double volume = QLocale().toDouble(irrigationVolumeValue->text());
+    if (isEqual(volume, 0.))
     {
         myProject.myCase.crop.irrigationVolume = 0;
         myProject.myCase.crop.irrigationShift = NODATA;
         myProject.myCase.crop.degreeDaysStartIrrigation = NODATA;
         myProject.myCase.crop.degreeDaysEndIrrigation = NODATA;
     }
-    else if (QLocale().toDouble(irrigationVolumeValue->text()) > 0)
+    else if (volume > 0)
     {
         if (irrigationShiftValue->value() == 0)
         {
@@ -1934,10 +1959,10 @@ bool Criteria1DWidget::updateCrop()
             QMessageBox::critical(nullptr, "Error irrigation update", errorStr);
             return false;
         }
-        myProject.myCase.crop.irrigationVolume = QLocale().toDouble(irrigationVolumeValue->text());
+        myProject.myCase.crop.irrigationVolume = volume;
         myProject.myCase.crop.irrigationShift = irrigationShiftValue->value();
-        myProject.myCase.crop.degreeDaysStartIrrigation = degreeDaysStartValue->text().toInt();
-        myProject.myCase.crop.degreeDaysEndIrrigation = degreeDaysEndValue->text().toInt();
+        myProject.myCase.crop.degreeDaysStartIrrigation = QLocale().toInt(degreeDaysStartValue->text());
+        myProject.myCase.crop.degreeDaysEndIrrigation = QLocale().toInt(degreeDaysEndValue->text());
     }
 
     // water stress

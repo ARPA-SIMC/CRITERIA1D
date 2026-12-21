@@ -16,7 +16,7 @@
 
     #include <fstream>
 
-    #define CRITERIA_VERSION "v2.1.0 (2026.12)"
+    #define CRITERIA_VERSION "v2.1.1 (2026.12)"
 
     class Crit1DProject
     {
@@ -66,9 +66,13 @@
         bool setSoil(const QString &soilCode, QString &errorStr);
 
         void setIsXmlGrid(bool isGrid) { _isXmlMeteoGrid = isGrid; }
-        bool isXmlMeteoGrid() { return _isXmlMeteoGrid; }
+        bool isXmlMeteoGrid() const { return _isXmlMeteoGrid; }
+
+        bool isSaveState() const { return _isSaveState; }
 
         QString getProjectName() const { return projectName; }
+
+        bool createDbState(bool isOverWrite, QString &errorStr);
 
     private:
         bool _computeAllSoilDepth;
@@ -144,7 +148,6 @@
         bool computeUnit(unsigned int unitIndex, unsigned int memberNr);
 
         bool createOutputTable(QString &errorStr);
-        bool createDbState(QString &errorStr);
         bool saveState(QString &errorStr);
         bool restoreState(const QString &dbStateName, QString &errorStr);
         void updateOutput(const Crit3DDate &myDate, bool isFirst);

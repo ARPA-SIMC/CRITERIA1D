@@ -1048,7 +1048,7 @@ namespace soil
 
     /*!
      * \brief getVolumetricWaterContent
-     * \return [-] current volumetric water content
+     * \return current volumetric water content [-]
      * (accounting soil fraction)
      */
     double Crit1DLayer::getVolumetricWaterContent() const
@@ -1109,6 +1109,7 @@ namespace soil
         if (isEqual(horizonPtr->bulkDensity, NODATA) || isEqual(horizonPtr->coarseFragments, NODATA))
             return NODATA;
 
+        // fine earth VWC
         const double volWaterContent = getVolumetricWaterContent();        // [m3 m-3]
         if (isEqual(volWaterContent, NODATA))
             return NODATA;
@@ -1117,7 +1118,7 @@ namespace soil
 
         const double dryDensity = horizonPtr->bulkDensity * soilFraction
                                   + QUARTZ_DENSITY * (1. - soilFraction);   // [g cm-3]
-        const double theta = volWaterContent * soilFraction;                // [m3 m-3] of whole soil
+        const double theta = volWaterContent * soilFraction;                // [m3 m-3] of bulk
 
         return (dryDensity + theta) * GRAVITY;                              // [kN m-3]
     }

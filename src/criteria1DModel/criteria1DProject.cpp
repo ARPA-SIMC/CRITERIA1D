@@ -1,4 +1,6 @@
-#include <math.h>
+#include <cmath>
+#include <memory>
+
 #include "commonConstants.h"
 #include "criteria1DError.h"
 #include "criteria1DProject.h"
@@ -14,9 +16,9 @@
 #include <QDate>
 #include <QSqlQuery>
 #include <QDir>
+#include <QFile>
 #include <QSettings>
 #include <QUuid>
-#include <memory>
 
 
 Crit1DProject::Crit1DProject()
@@ -87,6 +89,9 @@ void Crit1DProject::initialize()
 
     texturalClassList.resize(13);
     geotechnicsClassList.resize(19);
+
+    observedMeteoGrid = nullptr;
+    forecastMeteoGrid = nullptr;
 }
 
 
@@ -817,26 +822,25 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         return false;
     }
 
-    queryString = "SELECT * FROM '" + tableName + "' ORDER BY [date]";
+    queryString = "SELECT MIN(date) AS first_date, MAX(date) AS last_date FROM \"" + tableName + "\"";
     query = dbMeteo.exec(queryString);
-    query.last();
 
-    if (! query.isValid())
+    if (! query.next())
     {
-        if (query.lastError().text() != "")
+        if (query.lastError().isValid())
             projectError = "dbMeteo error: " + query.lastError().text();
         else
             projectError = "Missing meteo table:" + tableName;
-
         return false;
     }
 
-    query.first();
-    QDate firstDate = query.value("date").toDate();
-    query.last();
-    QDate lastDate = query.value("date").toDate();
-
-    bool subQuery = false;
+    QDate firstDate = query.value("first_date").toDate();
+    QDate lastDate = query.value("last_date").toDate();
+    if (! firstDate.isValid() || ! lastDate.isValid())
+    {
+        projectError = "Empty meteo table or wrong date format: " + tableName;
+        return false;
+    }
 
     // check dates
     QDate NODATE = QDate(1800, 1, 1);
@@ -858,7 +862,6 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
             }
 
             firstDate = std::max(firstDate, firstRequiredDate);
-            subQuery = true;
         }
     }
 
@@ -872,19 +875,16 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         else
         {
             lastDate = lastSimulationDate;
-            subQuery = true;
         }
     }
 
     unsigned nrDays = unsigned(firstDate.daysTo(lastDate)) + 1;
-    if (subQuery)
-    {
-        query.clear();
-        queryString = "SELECT * FROM '" + tableName + "' WHERE date BETWEEN '"
-                    + firstDate.toString("yyyy-MM-dd") + "' AND '" + lastDate.toString("yyyy-MM-dd") + "'"
-                    + " ORDER BY date";
-        query = dbMeteo.exec(queryString);
-    }
+
+    // always read the data: the previous query only holds MIN/MAX
+    queryString = "SELECT * FROM \"" + tableName + "\" WHERE date BETWEEN '"
+                  + firstDate.toString("yyyy-MM-dd") + "' AND '" + lastDate.toString("yyyy-MM-dd") + "'"
+                  + " ORDER BY date";
+    query = dbMeteo.exec(queryString);
 
     // Forecast: increase nr of days
     if (_isShortTermForecast)
@@ -1142,12 +1142,11 @@ bool Crit1DProject::computeCase(unsigned int memberNr)
     std::string errorString;
     if (_isRestart)
     {
-        QString outputDbPath = getFilePath(dbOutput.databaseName());
-        QString stateDbName = outputDbPath + "state_" + firstSimulationDate.toString("yyyy_MM_dd") + ".db";
-        if (! restoreState(stateDbName, projectError))
-        {
+        QString outputDbPath = getFilePath(dbOutputName);
+        QString dateStr = firstSimulationDate.toString("yyyy_MM_dd");
+        QString dbStateName = QDir(outputDbPath).filePath("state_" + dateStr + ".db");
+        if (! restoreState(dbStateName, projectError))
             return false;
-        }
 
         float waterTable = myCase.meteoPoint.getMeteoPointValueD(firstDate, dailyWaterTableDepth);
         if (! myCase.crop.restore(firstDate, myCase.meteoPoint.latitude, myCase.soilLayers, double(waterTable), errorString))
@@ -1182,7 +1181,7 @@ bool Crit1DProject::computeCase(unsigned int memberNr)
         }
     }
 
-    if (_isSaveState)
+    if (_isSaveState && ! _isEnsembleForecast)
     {
         if (! saveState(projectError))
             return false;
@@ -1216,13 +1215,13 @@ int Crit1DProject::computeAllUnits()
             logger.writeError("Missing output db");
             return ERROR_DBOUTPUT;
         }
-
     }
 
     // create db state
     if (_isSaveState)
     {
-        if (! createDbState(projectError))
+        bool isOverWrite = true;
+        if (! createDbState(isOverWrite, projectError))
         {
             logger.writeError(projectError);
             return ERROR_DB_STATE;
@@ -1230,15 +1229,16 @@ int Crit1DProject::computeAllUnits()
     }
 
     int infoStep = int(compUnitList.size());
-    if (compUnitList.size() >= 20)
+    if (infoStep >= 20)
     {
         infoStep = int(compUnitList.size() / 20);
     }
     logger.writeInfo("COMPUTE...");
 
-    try
+
+    for (unsigned int i = 0; i < compUnitList.size(); i++)
     {
-        for (unsigned int i = 0; i < compUnitList.size(); i++)
+        try
         {
             if (compUnitList[i].isNumericalInfiltration)
             {
@@ -1302,29 +1302,38 @@ int Crit1DProject::computeAllUnits()
                         logger.writeError(projectError);
                         isErrorModel = true;
                     }
-                }
+                }   
             }
 
-            if ((i+1) % infoStep == 0 && nrUnitsComputed > 20)
+            if ((i+1) % infoStep == 0 && i > 20)
             {
                 double percentage = (i+1) * 100.0 / compUnitList.size();
                 logger.writeInfo("..." + QString::number(round(percentage)) + "%");
             }
         }
-
-        if (_isYearlyStatistics || _isMonthlyStatistics || _isSeasonalForecast || _isEnsembleForecast)
+        catch (const std::exception &e)
         {
-            outputCsvFile.close();
+            projectError = "Computational Unit: " + compUnitList[i].idCase
+                           + "\nException: " + QString(e.what());
+            logger.writeError(projectError);
+
+            if (dbState.isOpen()) dbState.rollback();
+            isErrorModel = true;
         }
+        catch (...)
+        {
+            projectError = "Computational Unit: " + compUnitList[i].idCase
+                           + "\nUnknown exception";
+            logger.writeError(projectError);
 
-    } catch (std::exception &e)
-    {
-        qFatal("Error %s ", e.what());
+            if (dbState.isOpen()) dbState.rollback();
+            isErrorModel = true;
+        }
+    }
 
-    } catch (...)
+    if (_isYearlyStatistics || _isMonthlyStatistics || _isSeasonalForecast || _isEnsembleForecast)
     {
-        qFatal("Error <unknown>");
-        return ERROR_UNKNOWN;
+        outputCsvFile.close();
     }
 
     // error check
@@ -1347,6 +1356,8 @@ int Crit1DProject::computeAllUnits()
             return WARNING_SOIL;
         else if (isErrorCrop)
             return WARNING_CROP;
+        else
+            return WARNING_METEO_OR_MODEL;   // fallback: never report OK with missing units
     }
 
     return CRIT1D_OK;
@@ -1436,9 +1447,16 @@ void Crit1DProject::updateIrrigationStatistics(const Crit3DDate &myDate, int &cu
 
 bool Crit1DProject::computeEnsembleForecast(unsigned int unitIndex, float irriRatio)
 {
+    if (forecastMeteoGrid == nullptr)
+    {
+        projectError = "Ensemble forecast requires XML meteoGrid";
+        logger.writeError(projectError);
+        return false;
+    }
+
     logger.writeInfo(compUnitList[unitIndex].idCase);
 
-    if (!forecastMeteoGrid->gridStructure().isEnsemble())
+    if (! forecastMeteoGrid->gridStructure().isEnsemble())
     {
         projectError = "Forecast grid is not Ensemble.";
         logger.writeError(projectError);
@@ -1585,17 +1603,36 @@ void Crit1DProject::initializeIrrigationStatistics(const Crit3DDate& firstDate, 
 }
 
 
-bool Crit1DProject::createDbState(QString &myError)
+bool Crit1DProject::createDbState(bool isOverWrite, QString &myError)
 {
-    // create db state
-    QString dateStr = lastSimulationDate.addDays(1).toString("yyyy_MM_dd");
-    QString outputDbPath = getFilePath(dbOutput.databaseName());
-    QString dbStateName = outputDbPath + "state_" + dateStr + ".db";
-    if (QFile::exists(dbStateName))
+    if (! lastSimulationDate.isValid())
     {
-        QFile::remove(dbStateName);
+        myError = "Invalid last simulation date.";
+        return false;
     }
-    dbState.close();
+
+    QString dateStr = lastSimulationDate.addDays(1).toString("yyyy_MM_dd");
+    QString outputDbPath = getFilePath(dbOutputName);
+    QString dbStateName = QDir(outputDbPath).filePath("state_" + dateStr + ".db");
+
+    // close and unregister the previous connection BEFORE touching the file
+    if (dbState.isValid())
+    {
+        QString oldConnection = dbState.connectionName();
+        dbState.close();
+        dbState = QSqlDatabase();                           // release the reference
+        QSqlDatabase::removeDatabase(oldConnection);
+    }
+
+    if (isOverWrite && QFile::exists(dbStateName))
+    {
+        if (! QFile::remove(dbStateName))
+        {
+            myError = "Cannot remove existing state DB: " + dbStateName;
+            return false;
+        }
+    }
+
     dbState = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     dbState.setDatabaseName(dbStateName);
 
@@ -1605,25 +1642,23 @@ bool Crit1DProject::createDbState(QString &myError)
         return false;
     }
 
-    // create tables
-    QString queryString;
-    QSqlQuery myQuery;
-    queryString = "CREATE TABLE variables ( ID_CASE TEXT, DEGREE_DAYS REAL, DAYS_SINCE_IRR INTEGER )";
-    myQuery = dbState.exec(queryString);
+    // IF NOT EXISTS: safe for new files and also repairs incomplete existing ones
+    const QStringList statements = {
+        "CREATE TABLE IF NOT EXISTS variables ("
+        " ID_CASE TEXT PRIMARY KEY, DEGREE_DAYS REAL, DAYS_SINCE_IRR INTEGER )",
+        "CREATE TABLE IF NOT EXISTS waterContent ("
+        " ID_CASE TEXT, NR_LAYER INTEGER, WC REAL,"
+        " PRIMARY KEY (ID_CASE, NR_LAYER) )"
+    };
 
-    if (myQuery.lastError().isValid())
+    QSqlQuery query(dbState);
+    for (const QString &sql : statements)
     {
-        myError = "Error in creating variables table \n" + myQuery.lastError().text();
-        return false;
-    }
-
-    queryString = "CREATE TABLE waterContent ( ID_CASE TEXT, NR_LAYER INTEGER, WC REAL )";
-    myQuery = dbState.exec(queryString);
-
-    if (myQuery.lastError().isValid())
-    {
-        myError = "Error in creating waterContent table \n" + myQuery.lastError().text();
-        return false;
+        if (! query.exec(sql))
+        {
+            myError = "Error in creating state tables:\n" + query.lastError().text();
+            return false;
+        }
     }
 
     return true;
@@ -1746,7 +1781,7 @@ bool Crit1DProject::saveState(QString &myError)
     QString queryString;
     QSqlQuery qry(dbState);
 
-    queryString = "INSERT INTO variables ( ID_CASE, DEGREE_DAYS, DAYS_SINCE_IRR ) VALUES ";
+    queryString = "INSERT OR REPLACE INTO variables ( ID_CASE, DEGREE_DAYS, DAYS_SINCE_IRR ) VALUES ";
     queryString += "('" + myCase.unit.idCase + "'"
                 + "," + QString::number(myCase.crop.degreeDays)
                 + "," + QString::number(myCase.crop.daysSinceIrrigation) + ")";
@@ -1757,7 +1792,7 @@ bool Crit1DProject::saveState(QString &myError)
     }
     qry.clear();
 
-    queryString = "INSERT INTO waterContent ( ID_CASE, NR_LAYER, WC ) VALUES ";
+    queryString = "INSERT OR REPLACE INTO waterContent ( ID_CASE, NR_LAYER, WC ) VALUES ";
     for (unsigned int i = 0; i<myCase.soilLayers.size(); i++)
     {
         queryString += "('" + myCase.unit.idCase + "'," + QString::number(i) + ","
@@ -2039,6 +2074,7 @@ void Crit1DProject::closeAllDatabase()
     dbMeteo.close();
     dbForecast.close();
     dbOutput.close();
+    dbState.close();
 }
 
 
