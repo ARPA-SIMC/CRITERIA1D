@@ -509,10 +509,10 @@ double computeSurfaceRunoff(const Crit3DCrop &myCrop, std::vector<soil::Crit1DLa
 
 /*!
  * \brief Compute lateral drainage
- * \param soilLayers
+ * \param soilLayers vector
  * \param fieldWidth       [m]
  * \note P.M.Driessen, 1986, eq.58
- * \return lateralDrainage [mm]
+ * \return total lateral drainage [mm]
  */
 double computeLateralDrainage(std::vector<soil::Crit1DLayer> &soilLayers, double fieldWidth)
 {
@@ -522,7 +522,7 @@ double computeLateralDrainage(std::vector<soil::Crit1DLayer> &soilLayers, double
     const double drainRadius = 0.25;        // [m] radius of drain
     const double drainDepth = 1.0;          // [m] depth of drain
 
-    unsigned nrLayers = unsigned(soilLayers.size());
+    const unsigned nrLayers = unsigned(soilLayers.size());
 
     double lateralDrainageSum = 0;          // [mm]
     for (unsigned int i = 1; i < nrLayers; i++)

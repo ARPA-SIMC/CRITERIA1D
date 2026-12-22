@@ -13,7 +13,7 @@
 
     public:
         TabRootDensity();
-        void computeRootDensity(const Crit1DProject &myProject, int firstYear, int lastYear);
+        void computeRootDensity(const Crit1DProject &myProject, int firstYear, int lastYear, const QDate& lastMeteoDate);
 
         void on_actionChooseYear(const QString &myYear);
         void updateDate();

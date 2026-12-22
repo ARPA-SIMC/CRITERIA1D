@@ -27,6 +27,13 @@ Crit1DProject::Crit1DProject()
 }
 
 
+Crit1DProject::~Crit1DProject()
+{
+    closeProject();
+    closeAllDatabase();
+}
+
+
 void Crit1DProject::initialize()
 {
     isProjectLoaded = false;
@@ -89,6 +96,8 @@ void Crit1DProject::initialize()
     texturalClassList.resize(13);
     geotechnicsClassList.resize(19);
 
+    delete observedMeteoGrid;
+    delete forecastMeteoGrid;
     observedMeteoGrid = nullptr;
     forecastMeteoGrid = nullptr;
 }
@@ -588,6 +597,12 @@ bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, QString idForecast, unsigne
         return false;
     }
 
+    if (lastSimulationDate < firstSimulationDate)
+    {
+        projectError = "Wrong simulation period: last simulation date is before the first one.";
+        return false;
+    }
+
     // check id meteo
     if (idMeteo.isEmpty())
     {
@@ -880,6 +895,13 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
     if (! firstDate.isValid() || ! lastDate.isValid())
     {
         projectError = "Empty meteo table or wrong date format: " + tableName;
+        return false;
+    }
+
+    if (lastDate < firstDate)
+    {
+        projectError = "Wrong simulation period: no meteo data between "
+                       + firstDate.toString("yyyy-MM-dd") + " and " + lastDate.toString("yyyy-MM-dd");
         return false;
     }
 
@@ -1220,13 +1242,15 @@ bool Crit1DProject::computeCase(unsigned int memberNr)
             updateOutput(myDate, isFirstDay);
             isFirstDay = false;
         }
-    }
 
-    if (_isSaveState && ! _isEnsembleForecast)
-    {
-        if (! saveState(projectError))
-            return false;
-        logger.writeInfo("Save state:" + dbState.databaseName());
+        // save state at the end of the observed period:
+        // the forecast days must not be included (the state refers to lastSimulationDate + 1)
+        if (_isSaveState && ! _isEnsembleForecast && getQDate(myDate) == lastSimulationDate)
+        {
+            if (! saveState(projectError))
+                return false;
+            logger.writeInfo("Save state:" + dbState.databaseName());
+        }
     }
 
     // SeasonalForecast, EnsembleForecast and MonthlyStatistics do not produce db output (too much useless data)
@@ -2118,14 +2142,38 @@ bool Crit1DProject::saveOutput(QString &errorStr)
 }
 
 
+namespace
+{
+    void closeAndRemoveConnection(QSqlDatabase &db)
+    {
+        if (! db.isValid())
+        {
+            db = QSqlDatabase();
+            return;
+        }
+
+        const QString connectionName = db.connectionName();
+        db.close();
+        db = QSqlDatabase();
+        if (! connectionName.isEmpty() && QSqlDatabase::contains(connectionName))
+            QSqlDatabase::removeDatabase(connectionName);
+    }
+}
+
+
 void Crit1DProject::closeAllDatabase()
 {
-    dbCrop.close();
-    dbSoil.close();
-    dbMeteo.close();
-    dbForecast.close();
-    dbOutput.close();
-    dbState.close();
+    closeAndRemoveConnection(dbCrop);
+    closeAndRemoveConnection(dbSoil);
+    closeAndRemoveConnection(dbMeteo);
+    closeAndRemoveConnection(dbForecast);
+    closeAndRemoveConnection(dbOutput);
+    closeAndRemoveConnection(dbState);
+
+    delete observedMeteoGrid;
+    delete forecastMeteoGrid;
+    observedMeteoGrid = nullptr;
+    forecastMeteoGrid = nullptr;
 }
 
 
@@ -2140,7 +2188,7 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
         closeAllDatabase();
         return ERROR_DBPARAMETERS;
     }
-    dbCrop.close();
+
     dbCrop = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     dbCrop.setDatabaseName(dbCropName);
     if (! dbCrop.open())
@@ -2158,7 +2206,6 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
         return ERROR_DBSOIL;
     }
 
-    dbSoil.close();
     dbSoil = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     dbSoil.setDatabaseName(dbSoilName);
     if (! dbSoil.open())
@@ -2181,20 +2228,28 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
         observedMeteoGrid = new Crit3DMeteoGridDbHandler();
         if (! observedMeteoGrid->parseXMLGrid(dbMeteoName, projectError))
         {
+            delete observedMeteoGrid;
+            observedMeteoGrid = nullptr;
+            closeAllDatabase();
             return ERROR_XMLGRIDMETEO_OBSERVED;
         }
         if (! observedMeteoGrid->openDatabase(projectError))
         {
+            delete observedMeteoGrid;
+            observedMeteoGrid = nullptr;
+            closeAllDatabase();
             return ERROR_DBMETEO_OBSERVED;
         }
         if (! observedMeteoGrid->loadCellProperties(projectError))
         {
+            delete observedMeteoGrid;
+            observedMeteoGrid = nullptr;
+            closeAllDatabase();
             return ERROR_PROPERTIES_DBMETEO_OBSERVED;
         }
     }
     else
     {
-        dbMeteo.close();
         dbMeteo = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
         dbMeteo.setDatabaseName(dbMeteoName);
         if (! dbMeteo.open())
@@ -2226,20 +2281,28 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
             forecastMeteoGrid = new Crit3DMeteoGridDbHandler();
             if (! forecastMeteoGrid->parseXMLGrid(dbForecastName, projectError))
             {
+                delete forecastMeteoGrid;
+                forecastMeteoGrid = nullptr;
+                closeAllDatabase();
                 return ERROR_XMLGRIDMETEO_FORECAST;
             }
             if (! forecastMeteoGrid->openDatabase(projectError))
             {
+                delete forecastMeteoGrid;
+                forecastMeteoGrid = nullptr;
+                closeAllDatabase();
                 return ERROR_DBMETEO_FORECAST;
             }
             if (! forecastMeteoGrid->loadCellProperties(projectError))
             {
+                delete forecastMeteoGrid;
+                forecastMeteoGrid = nullptr;
+                closeAllDatabase();
                 return ERROR_PROPERTIES_DBMETEO_FORECAST;
             }
         }
         else
         {
-            dbForecast.close();
             dbForecast = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
             dbForecast.setDatabaseName(dbForecastName);
             if (! dbForecast.open())
@@ -2272,7 +2335,6 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
         if (! QDir(outputDbPath).exists())
             QDir().mkdir(outputDbPath);
 
-        dbOutput.close();
         dbOutput = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
         dbOutput.setDatabaseName(dbOutputName);
 

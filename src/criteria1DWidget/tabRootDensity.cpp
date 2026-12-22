@@ -1,7 +1,12 @@
+
 #include "tabRootDensity.h"
 #include "commonConstants.h"
 #include "criteria1DProject.h"
 #include "meteoPoint.h"
+
+#include <memory>
+#include <QBarSet>
+
 
 TabRootDensity::TabRootDensity()
 {
@@ -75,13 +80,13 @@ TabRootDensity::TabRootDensity()
 }
 
 
-void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firstYear, int lastYear)
+void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firstYear, int lastYear, const QDate& lastMeteoDate)
 {
     m_meteoPoint =  myProject.myCase.meteoPoint;
     m_crop = myProject.myCase.crop;
     m_layers = myProject.myCase.soilLayers;
     m_nrLayers = unsigned(m_layers.size());
-    m_lastMeteoDate = myProject.lastSimulationDate;
+    m_lastMeteoDate = lastMeteoDate;
 
     m_yearComboBox.blockSignals(true);
     m_yearComboBox.clear();
@@ -92,10 +97,10 @@ void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firs
     m_year = m_yearComboBox.currentText().toInt();
     m_yearComboBox.blockSignals(false);
 
-    if (m_year == myProject.lastSimulationDate.year())
+    if (m_year == lastMeteoDate.year())
     {
-        m_slider->setMaximum(myProject.lastSimulationDate.dayOfYear());
-        m_currentDateEdit->setDate(myProject.lastSimulationDate);
+        m_slider->setMaximum(lastMeteoDate.dayOfYear());
+        m_currentDateEdit->setDate(lastMeteoDate);
     }
     else
     {
@@ -169,40 +174,40 @@ void TabRootDensity::updateDate()
 
 void TabRootDensity::updateRootDensity()
 {
-    QDate newDate(m_year,m_currentDateEdit->date().month(),m_currentDateEdit->date().day());
+    const QDate newDate(m_year,m_currentDateEdit->date().month(),m_currentDateEdit->date().day());
     if (newDate > m_lastMeteoDate)
     {
         m_currentDateEdit->setDate(m_lastMeteoDate);
         return;
     }
+
     m_slider->blockSignals(true);
     m_slider->setValue(newDate.dayOfYear());
     m_slider->blockSignals(false);
 
-    if (m_nrLayers == 0) return;
+    if (m_nrLayers == 0)
+        return;
 
     if (set != nullptr)
     {
         seriesRootDensity->remove(set);
-        chart->removeSeries(seriesRootDensity);
+        set = nullptr;
     }
-    set = new QBarSet("");
+    auto newSet = std::make_unique<QBarSet>("");
 
     std::string errorStr;
-    int prevYear = m_year - 1;
-    Crit3DDate firstDate = Crit3DDate(1, 1, prevYear);
-    Crit3DDate lastDate = Crit3DDate(m_currentDateEdit->date().day(), m_currentDateEdit->date().month(), m_year);
+    const int prevYear = m_year - 1;
+    const Crit3DDate firstDate = Crit3DDate(1, 1, prevYear);
+    const Crit3DDate lastDate = Crit3DDate(m_currentDateEdit->date().day(), m_currentDateEdit->date().month(), m_year);
 
-    double tmin, tmax, waterTableDepth;
     double maxRootDensity = 0;
-
     for (Crit3DDate myDate = firstDate; myDate <= lastDate; ++myDate)
     {
-        tmin = m_meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMin);
-        tmax = m_meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMax);
-        waterTableDepth = m_meteoPoint.getMeteoPointValueD(myDate, dailyWaterTableDepth);
+        const double tmin = m_meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMin);
+        const double tmax = m_meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMax);
+        const double waterTableDepth = m_meteoPoint.getMeteoPointValueD(myDate, dailyWaterTableDepth);
 
-        if (!m_crop.dailyUpdate(myDate, m_meteoPoint.latitude, m_layers, tmin, tmax, waterTableDepth, errorStr))
+        if (! m_crop.dailyUpdate(myDate, m_meteoPoint.latitude, m_layers, tmin, tmax, waterTableDepth, errorStr))
         {
             QMessageBox::critical(nullptr, "Error!", QString::fromStdString(errorStr));
             return;
@@ -213,17 +218,13 @@ void TabRootDensity::updateRootDensity()
         {
             for (int i = 0; i < m_depthLayers.size(); i++)
             {
-                int layerIndex;
-                double rootDensity;
-                double rootDensityAdj;
                 if (m_depthLayers[i] <= 2)
                 {
-                    layerIndex = getSoilLayerIndex(m_layers, m_depthLayers[i]);
+                    const int layerIndex = getSoilLayerIndex(m_layers, m_depthLayers[i]);
                     if (layerIndex != NODATA)
                     {
-                        rootDensity = m_crop.roots.rootDensity[layerIndex]*100;
-                        rootDensityAdj = rootDensity / m_layers[layerIndex].thickness*0.02;
-                        *set << rootDensity;
+                        const double rootDensity = m_crop.roots.rootDensity[layerIndex] * 100;
+                        *newSet << rootDensity;
 
                         maxRootDensity = std::max(maxRootDensity, rootDensity);
                     }
@@ -232,9 +233,11 @@ void TabRootDensity::updateRootDensity()
         }
     }
 
-    axisX->setRange(0, maxRootDensity);
+    set = newSet.release();
     seriesRootDensity->append(set);
-    chart->addSeries(seriesRootDensity);
+    seriesRootDensity->attachAxis(axisX);
+    seriesRootDensity->attachAxis(axisY);
+    axisX->setRange(0, maxRootDensity > 0.0 ? maxRootDensity : 1.0);
 }
 
 

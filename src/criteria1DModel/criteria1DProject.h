@@ -25,7 +25,8 @@
         QSqlDatabase dbCrop;
         QSqlDatabase dbSoil;
         QSqlDatabase dbMeteo;
-        Crit3DMeteoGridDbHandler* observedMeteoGrid;
+        Crit3DMeteoGridDbHandler* observedMeteoGrid = nullptr;
+        Crit3DMeteoGridDbHandler* forecastMeteoGrid = nullptr;
 
         // dates
         QDate firstSimulationDate;
@@ -56,6 +57,7 @@
         std::vector<Crit1DCompUnit> compUnitList;
 
         Crit1DProject();
+        ~Crit1DProject();
 
         void initialize();
         int initializeProject(const QString &settingsFileName, bool isDeleteOutput);
@@ -123,8 +125,6 @@
         QSqlDatabase dbForecast;
         QSqlDatabase dbOutput;
         QSqlDatabase dbState;
-
-        Crit3DMeteoGridDbHandler* forecastMeteoGrid;
 
         void closeProject();
         bool readSettings();

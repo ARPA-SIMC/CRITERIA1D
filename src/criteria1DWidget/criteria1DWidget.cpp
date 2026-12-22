@@ -38,6 +38,7 @@
 #include "criteria1DError.h"
 
 #include <cmath>
+#include <algorithm>
 
 #include <QFileInfo>
 #include <QFileDialog>
@@ -1447,6 +1448,13 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
 }
 
 
+bool Criteria1DWidget::isLastSimulationDateDefined() const
+{
+    const QDate undefinedDate(1800, 1, 1);
+    return myProject.lastSimulationDate.isValid() && myProject.lastSimulationDate != undefinedDate;
+}
+
+
 void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
 {
     if (idMeteo.isEmpty())
@@ -1465,6 +1473,8 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
     firstYearListComboBox.clear();
     lastYearListComboBox.clear();
     _yearList.clear();
+    _lastMeteoDate = QDate();
+
     firstYearListComboBox.blockSignals(false);
 
     myProject.myCase.meteoPoint.setId(idMeteo.toStdString());
@@ -1525,7 +1535,7 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
             // store last Date
             if (! _yearList.isEmpty())
                 getLastDateGrid(myProject.observedMeteoGrid->db(), _meteoTableName, myProject.observedMeteoGrid->tableDaily().fieldTime,
-                             _yearList[_yearList.size()-1], myProject.lastSimulationDate, errorStr);
+                             _yearList[_yearList.size()-1], _lastMeteoDate, errorStr);
         }
     }
     else
@@ -1568,7 +1578,7 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
         // store last Date
         if (! _yearList.isEmpty())
             if (! getLastDateDbMeteo(myProject.dbMeteo, _meteoTableName,
-                                _yearList[_yearList.size()-1], myProject.lastSimulationDate, errorStr))
+                                _yearList[_yearList.size()-1], _lastMeteoDate, errorStr))
             {
                 QMessageBox::critical(nullptr, "Error!", "Error in getLastDateDbMeteo: " + errorStr);
                 return;
@@ -2064,7 +2074,7 @@ void Criteria1DWidget::updateTabLAI()
         tabLAI->computeLAI(&(myProject.myCase.crop), &(myProject.myCase.meteoPoint),
                            firstYearListComboBox.currentText().toInt(),
                            lastYearListComboBox.currentText().toInt(),
-                           myProject.lastSimulationDate, myProject.myCase.soilLayers);
+                           _lastMeteoDate, myProject.myCase.soilLayers);
     }
 }
 
@@ -2076,7 +2086,7 @@ void Criteria1DWidget::updateTabDegreeDays()
         tabDegreeDays->computeDegreeDays(myProject.myCase,
                            firstYearListComboBox.currentText().toInt(),
                            lastYearListComboBox.currentText().toInt(),
-                           myProject.lastSimulationDate);
+                           _lastMeteoDate);
     }
 }
 
@@ -2088,7 +2098,7 @@ void Criteria1DWidget::updateTabRootDepth()
         tabRootDepth->computeRootDepth(myProject.myCase,
                                        firstYearListComboBox.currentText().toInt(),
                                        lastYearListComboBox.currentText().toInt(),
-                                       myProject.lastSimulationDate);
+                                       _lastMeteoDate);
     }
 }
 
@@ -2098,7 +2108,8 @@ void Criteria1DWidget::updateTabRootDensity()
     {
         tabRootDensity->computeRootDensity(myProject,
                                            firstYearListComboBox.currentText().toInt(),
-                                           lastYearListComboBox.currentText().toInt());
+                                           lastYearListComboBox.currentText().toInt(),
+                                           _lastMeteoDate);
     }
 }
 
@@ -2109,7 +2120,7 @@ void Criteria1DWidget::updateTabIrrigation()
         tabIrrigation->computeIrrigation(myProject.myCase,
                                          firstYearListComboBox.currentText().toInt(),
                                          lastYearListComboBox.currentText().toInt(),
-                                         myProject.lastSimulationDate);
+                                         _lastMeteoDate);
     }
 }
 
@@ -2120,7 +2131,7 @@ void Criteria1DWidget::updateTabWaterContent()
         tabWaterContent->computeWaterContent(myProject.myCase,
                                              firstYearListComboBox.currentText().toInt(),
                                              lastYearListComboBox.currentText().toInt(),
-                                             myProject.lastSimulationDate, volWaterContent->isChecked());
+                                             _lastMeteoDate, volWaterContent->isChecked());
     }
 }
 

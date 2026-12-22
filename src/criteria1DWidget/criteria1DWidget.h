@@ -64,6 +64,8 @@
             Crit1DProject myProject;
             Crit3DCrop myCropFromDB;
 
+            QDate _lastMeteoDate;           // last date shown in the graphs
+
             QString _meteoTableName;
             QString _docPath;
             bool _isCropChanged;
@@ -147,6 +149,8 @@
             TabIrrigation* tabIrrigation;
             TabWaterContent* tabWaterContent;
             TabCarbonNitrogen* tabCarbonNitrogen;
+
+            bool isLastSimulationDateDefined() const;
 
             void clearCrop();
             void checkCropUpdate();
