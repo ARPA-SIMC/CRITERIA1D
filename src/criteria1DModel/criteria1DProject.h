@@ -98,7 +98,6 @@
         int _firstComputationMonth;
         int _daysOfForecast;
         int _nrComputationYears;
-        int _nrSetupYears;
 
         std::vector<float> _irriSeries;                 // [mm]
         std::vector<float> _precSeries;                 // [mm]
@@ -134,7 +133,7 @@
         void checkSimulationDates();
 
         bool setMeteoSqlite(const QString &idMeteo, const QString &idForecast);
-        bool setMeteoXmlGrid(QString idMeteo, const QString &idForecast, unsigned int memberNr);
+        bool setMeteoXmlGrid(QString idMeteo, QString idForecast, unsigned int memberNr);
 
         bool setPercentileOutputCsv();
 

@@ -64,7 +64,6 @@ void Crit1DProject::initialize()
     _firstComputationMonth = NODATA;
     _daysOfForecast = NODATA;
     _nrComputationYears = NODATA;
-    _nrSetupYears = NODATA;
 
     _irriSeries.clear();
     _precSeries.clear();
@@ -118,7 +117,18 @@ bool Crit1DProject::readSettings()
     projectSettings->beginGroup("project");
 
         projectName = projectSettings->value("name", "CRITERIA1D").toString();
-        path += projectSettings->value("path", "").toString();
+
+        // project path
+        QString settingsPath = projectSettings->value("path", "").toString().trimmed();
+        if (! settingsPath.isEmpty())
+        {
+            if (QDir::isRelativePath(settingsPath))
+                path = QDir::cleanPath(QDir(path).filePath(settingsPath));
+            else
+                path = QDir::cleanPath(settingsPath);
+        }
+        if (! path.endsWith('/'))
+            path += '/';
 
         // db crop
         dbCropName = projectSettings->value("db_crop", "").toString();
@@ -276,13 +286,6 @@ bool Crit1DProject::readSettings()
             }
         }
 
-        // setup years
-        if (_isSeasonalForecast)
-        {
-            // default: 1 year
-            _nrSetupYears = projectSettings->value("setupYears", 1).toInt();
-        }
-
         // check computation type (only one)
         int nrOfComputationType = 0;
         if (_isShortTermForecast) nrOfComputationType++;
@@ -303,7 +306,7 @@ bool Crit1DProject::readSettings()
         outputCsvFileName = projectSettings->value("csv_output","").toString();
         if (outputCsvFileName != "")
         {
-            if (outputCsvFileName.right(4) == ".csv")
+            if (outputCsvFileName.right(4).toLower() == ".csv")
             {
                 outputCsvFileName = outputCsvFileName.left(outputCsvFileName.length()-4);
             }
@@ -326,7 +329,7 @@ bool Crit1DProject::readSettings()
 
             if (outputCsvFileName.at(0) == '.')
             {
-                outputCsvFileName = path + QDir::cleanPath(outputCsvFileName);
+                outputCsvFileName = QDir::cleanPath(path + outputCsvFileName);
             }
         }
 
@@ -435,11 +438,10 @@ int Crit1DProject::initializeProject(const QString &settingsFileName, bool isDel
     QFile myFile(settingsFileName);
     if (myFile.exists())
     {
-        configFileName = QDir(myFile.fileName()).canonicalPath();
-        configFileName = QDir().cleanPath(configFileName);
+        configFileName = QDir::cleanPath(QFileInfo(myFile).canonicalFilePath());
 
         QFileInfo fileInfo(configFileName);
-        path = fileInfo.path() + "/";
+        path = QDir::cleanPath(fileInfo.absolutePath()) + "/";
     }
     else
     {
@@ -571,7 +573,7 @@ bool Crit1DProject::setSoil(const QString &soilCode, QString &errorStr)
 }
 
 
-bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, const QString &idForecast, unsigned int memberNr)
+bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, QString idForecast, unsigned int memberNr)
 {
     // check date
     QDate NODATE = QDate(1800, 1, 1);
@@ -586,13 +588,13 @@ bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, const QString &idForecast, 
         return false;
     }
 
+    // check id meteo
     if (idMeteo.isEmpty())
     {
         projectError = "Missing ID meteo.";
         return false;
     }
 
-    // check id meteo
     unsigned row, col;
     bool isMeteoCellFound = false;
     if (observedMeteoGrid->meteoGrid()->findMeteoPointFromId(&row, &col, idMeteo.toStdString()))
@@ -613,6 +615,43 @@ bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, const QString &idForecast, 
     {
         projectError = "Wrong ID meteo: " + idMeteo;
         return false;
+    }
+
+    // check forecast
+    unsigned forecastRow = 0, forecastCol = 0;
+    if (_isShortTermForecast || _isEnsembleForecast)
+    {
+        if (forecastMeteoGrid == nullptr)
+        {
+            projectError = "Missing forecast meteo grid.";
+            return false;
+        }
+        if (idForecast.isEmpty())
+        {
+            projectError = "Missing ID forecast.";
+            return false;
+        }
+
+        bool isForecastCellFound = false;
+        if (forecastMeteoGrid->meteoGrid()->findMeteoPointFromId(&forecastRow, &forecastCol, idForecast.toStdString()))
+        {
+            isForecastCellFound = true;
+        }
+        else if (idForecast.at(0) == '0')
+        {
+            // try with one digit less
+            idForecast = idForecast.right(idForecast.size()-1);
+            if (forecastMeteoGrid->meteoGrid()->findMeteoPointFromId(&forecastRow, &forecastCol, idForecast.toStdString()))
+            {
+                isForecastCellFound = true;
+            }
+        }
+
+        if (! isForecastCellFound)
+        {
+            projectError = "Missing forecast meteo cell: " + idForecast;
+            return false;
+        }
     }
 
     // set firstObsDate: load previous meteo data to compute watertable
@@ -743,20 +782,22 @@ bool Crit1DProject::setMeteoXmlGrid(QString idMeteo, const QString &idForecast, 
         for (int i = 1; i <= _daysOfForecast; i++)
         {
             Crit3DDate myDate = getCrit3DDate(lastSimulationDate.addDays(i));
-            float tmin = forecastMeteoGrid->meteoGrid()->meteoPointPointer(row, col)->getMeteoPointValueD(myDate, dailyAirTemperatureMin);
-            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureMin, tmin);
+            Crit3DMeteoPoint* p = forecastMeteoGrid->meteoGrid()->meteoPointPointer(forecastRow, forecastCol);
 
-            float tmax = forecastMeteoGrid->meteoGrid()->meteoPointPointer(row, col)->getMeteoPointValueD(myDate, dailyAirTemperatureMax);
-            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureMax, tmax);
+            float tmin = p->getMeteoPointValueD(myDate, dailyAirTemperatureMin);
+            float tmax = p->getMeteoPointValueD(myDate, dailyAirTemperatureMax);
 
-            float tavg = forecastMeteoGrid->meteoGrid()->meteoPointPointer(row, col)->getMeteoPointValueD(myDate, dailyAirTemperatureAvg);
+            float tavg = p->getMeteoPointValueD(myDate, dailyAirTemperatureAvg);
             if (isEqual(tavg, NODATA))
             {
                 tavg = (tmax + tmin) * 0.5;
             }
-            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureAvg, tavg);
 
-            float prec = forecastMeteoGrid->meteoGrid()->meteoPointPointer(row, col)->getMeteoPointValueD(myDate, dailyPrecipitation);
+            float prec = p->getMeteoPointValueD(myDate, dailyPrecipitation);
+
+            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureMin, tmin);
+            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureMax, tmax);
+            myCase.meteoPoint.setMeteoPointValueD(myDate, dailyAirTemperatureAvg, tavg);
             myCase.meteoPoint.setMeteoPointValueD(myDate, dailyPrecipitation, prec);
         }
     }
@@ -1367,17 +1408,21 @@ int Crit1DProject::computeAllUnits()
 // update values of ensemble forecast
 void Crit1DProject::updateEnsembleForecastOutput(const Crit3DDate &myDate, unsigned int memberNr)
 {
-    QDate myQdate = getQDate(myDate);
+    if (memberNr == 0 || memberNr > _irriSeries.size())
+        return;
 
+    const unsigned int memberIdx = memberNr - 1;
+
+    QDate myQdate = getQDate(myDate);
     if (myQdate == lastSimulationDate)
     {
-        _irriSeries[memberNr] = 0;
-        _precSeries[memberNr] = 0;
+        _irriSeries[memberIdx] = 0;
+        _precSeries[memberIdx] = 0;
     }
     else if (myQdate > lastSimulationDate)
     {
-        _irriSeries[memberNr] += float(myCase.output.dailyIrrigation);
-        _precSeries[memberNr] += float(myCase.output.dailyPrec);
+        _irriSeries[memberIdx] += float(myCase.output.dailyIrrigation);
+        _precSeries[memberIdx] += float(myCase.output.dailyPrec);
     }
 }
 
@@ -1471,10 +1516,11 @@ bool Crit1DProject::computeEnsembleForecast(unsigned int unitIndex, float irriRa
         return false;
     }
 
-    _irriSeries.resize(_nrComputationYears, NODATA);
-    _precSeries.resize(_nrComputationYears, NODATA);
+    _irriSeries.assign(unsigned(_nrComputationYears), NODATA);
+    _precSeries.assign(unsigned(_nrComputationYears), NODATA);
+
     // members start from 1 (zero is for deterministic run)
-    for (unsigned int memberNr = 1; memberNr < unsigned(_nrComputationYears); memberNr++)
+    for (unsigned int memberNr = 1; memberNr <= unsigned(_nrComputationYears); memberNr++)
     {
         if (! computeUnit(unitIndex, memberNr))
         {
@@ -1675,12 +1721,17 @@ bool Crit1DProject::restoreState(const QString &dbStateName, QString &errorStr)
 
     QSqlDatabase dbStateToRestore;
     if (QSqlDatabase::contains("stateToRestore"))
-        dbStateToRestore = QSqlDatabase::database("stateToRestore");
+    {
+        dbStateToRestore = QSqlDatabase::database("stateToRestore", false);
+        if (dbStateToRestore.isOpen())
+            dbStateToRestore.close();
+    }
     else
     {
         dbStateToRestore = QSqlDatabase::addDatabase("QSQLITE", "stateToRestore");
-        dbStateToRestore.setDatabaseName(dbStateName);
     }
+
+    dbStateToRestore.setDatabaseName(dbStateName);
 
     if (! dbStateToRestore.open())
     {

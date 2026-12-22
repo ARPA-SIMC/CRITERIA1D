@@ -945,6 +945,9 @@ double Crit1DCase::getSlopeStability(double computationDepth)
  */
 double Crit1DCase::getWaterDeficitSum(double computationDepth)
 {
+    if (computationDepth <= 0)
+        return NODATA;
+
     computationDepth /= 100.;               // [cm] --> [m]
     double lowerDepth, upperDepth;          // [m]
     double layerDeficit;                    // [mm]
@@ -979,6 +982,9 @@ double Crit1DCase::getWaterDeficitSum(double computationDepth)
  */
 double Crit1DCase::getWaterCapacitySum(double computationDepth)
 {
+    if (computationDepth <= 0)
+        return NODATA;
+
     computationDepth /= 100;                // [cm] --> [m]
     double lowerDepth, upperDepth;          // [m]
     double awc = 0;                         // [mm]
@@ -1012,6 +1018,9 @@ double Crit1DCase::getWaterCapacitySum(double computationDepth)
  */
 double Crit1DCase::getAvailableWaterSum(double computationDepth)
 {
+    if (computationDepth <= 0)
+        return NODATA;
+
     computationDepth /= 100;                // [cm] --> [m]
 
     double availableWaterSum = 0;           // [mm]
@@ -1046,10 +1055,10 @@ double Crit1DCase::getAvailableWaterSum(double computationDepth)
 double Crit1DCase::getAvailableWaterFraction(double computationDepth)
 {
     computationDepth /= 100;                // [cm] --> [m]
-    if (computationDepth <= 0 || mySoil.totalDepth < (computationDepth * 0.25))
-    {
+
+    if (computationDepth <= 0
+        || mySoil.totalDepth < (computationDepth * 0.25))
         return NODATA;
-    }
 
     double availableWaterSum = 0;           // [mm]
     double potentialAWSum = 0;              // [mm]
