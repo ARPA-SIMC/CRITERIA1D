@@ -21,7 +21,8 @@
     ftomei@arpae.it
 */
 
-
+#include "commonConstants.h"
+#include "basicMath.h"
 #include "criteria1DWidget.h"
 #include "dialogNewCrop.h"
 #include "dialogNewProject.h"
@@ -30,15 +31,13 @@
 #include "criteria1DMeteo.h"
 #include "soilDbTools.h"
 #include "utilities.h"
-#include "commonConstants.h"
 #include "soilWidget.h"
 #include "meteoWidget.h"
-#include "criteria1DMeteo.h"
-#include "utilities.h"
-#include "basicMath.h"
 #include "root.h"
 #include "formInfo.h"
 #include "criteria1DError.h"
+
+#include <cmath>
 
 #include <QFileInfo>
 #include <QFileDialog>
@@ -50,6 +49,37 @@
 #include <QDate>
 #include <QSqlQuery>
 #include <QSqlError>
+
+
+namespace
+{
+    // number to text in the user locale, without group separators
+    QString numberToText(double value)
+    {
+        QLocale locale;
+        locale.setNumberOptions(QLocale::OmitGroupSeparator);
+        return locale.toString(value, 'g', 10);
+    }
+
+    // convert to number: accepts both the decimal separator of the user locale and the dot
+    double textToDouble(const QString &text)
+    {
+        QLocale locale;
+        locale.setNumberOptions(QLocale::RejectGroupSeparator);
+
+        bool isOk;
+        const double value = locale.toDouble(text, &isOk);
+        if (isOk)
+            return value;
+
+        return QLocale::c().toDouble(text);
+    }
+
+    int textToInt(const QString &text)
+    {
+        return int(std::lround(textToDouble(text)));
+    }
+}
 
 
 Criteria1DWidget::Criteria1DWidget()
@@ -262,9 +292,12 @@ Criteria1DWidget::Criteria1DWidget()
     LAIgrass = new QLabel(tr("LAI grass [m2 m-2]: "));
     LAIgrassValue = new QLineEdit();
     LAIgrassValue->setMaximumWidth(laiParametersGroup->width()/4);
+
     QDoubleValidator* firstValidator = new QDoubleValidator(-99.0, 99.0, 3, this);
     QDoubleValidator* secondValidator = new QDoubleValidator(-9999.0, 9999.0, 3, this);
     QDoubleValidator* positiveValidator = new QDoubleValidator(0, 99999.0, 3, this);
+    QIntValidator* positiveIntValidator = new QIntValidator(0, 99999, this);
+
     firstValidator->setNotation(QDoubleValidator::StandardNotation);
     secondValidator->setNotation(QDoubleValidator::StandardNotation);
     positiveValidator->setNotation(QDoubleValidator::StandardNotation);
@@ -364,7 +397,7 @@ Criteria1DWidget::Criteria1DWidget()
     rootDegreeDaysGrowth = new QLabel(tr("degree days root inc [°C]: "));
     rootDegreeDaysGrowthValue = new QLineEdit();
     rootDegreeDaysGrowthValue->setMaximumWidth(rootParametersGroup->width()/4);
-    rootDegreeDaysGrowthValue->setValidator(positiveValidator);
+    rootDegreeDaysGrowthValue->setValidator(positiveIntValidator);
 
     parametersRootDepthLayout->addWidget(rootDepthZero, 0, 0);
     parametersRootDepthLayout->addWidget(rootDepthZeroValue, 0, 1);
@@ -392,12 +425,12 @@ Criteria1DWidget::Criteria1DWidget()
     QLabel *degreeDaysStart = new QLabel(tr("deg. days start irrigation [°C]:"));
     degreeDaysStartValue = new QLineEdit();
     degreeDaysStartValue->setMaximumWidth(irrigationParametersGroup->width()/4);
-    degreeDaysStartValue->setValidator(positiveValidator);
+    degreeDaysStartValue->setValidator(positiveIntValidator);
     degreeDaysStartValue->setEnabled(false);
     QLabel *degreeDaysEnd = new QLabel(tr("deg. days end irrigation [°C]:"));
     degreeDaysEndValue = new QLineEdit();
     degreeDaysEndValue->setMaximumWidth(irrigationParametersGroup->width()/4);
-    degreeDaysEndValue->setValidator(positiveValidator);
+    degreeDaysEndValue->setValidator(positiveIntValidator);
     degreeDaysEndValue->setEnabled(false);
 
     parametersIrrigationLayout->addWidget(irrigationVolume, 0, 0);
@@ -412,7 +445,7 @@ Criteria1DWidget::Criteria1DWidget()
     QLabel *psiLeaf = new QLabel(tr("psi leaf [cm]: "));
     psiLeafValue = new QLineEdit();
     psiLeafValue->setMaximumWidth(waterStressParametersGroup->width()/4);
-    psiLeafValue->setValidator(positiveValidator);
+    psiLeafValue->setValidator(positiveIntValidator);
 
     QLabel *rawFraction = new QLabel(tr("raw fraction [-]: "));
     rawFractionValue = new QDoubleSpinBox();
@@ -505,10 +538,10 @@ Criteria1DWidget::Criteria1DWidget()
     this->setLayout(mainLayout);
 
     // menu
-    QMenuBar* menuBar = new QMenuBar();
-    QMenu *fileMenu = new QMenu("File");
-    QMenu *editMenu = new QMenu("Edit");
-    viewMenu = new QMenu("View Data");
+    QMenuBar* menuBar = new QMenuBar(this);
+    QMenu *fileMenu = new QMenu("File", menuBar);
+    QMenu *editMenu = new QMenu("Edit", menuBar);
+    viewMenu = new QMenu("View Data", menuBar);
     viewMenu->setEnabled(false);
 
     menuBar->addMenu(fileMenu);
@@ -583,6 +616,8 @@ Criteria1DWidget::Criteria1DWidget()
     connect(deleteCrop, &QAction::triggered, this, &Criteria1DWidget::on_actionDeleteCrop);
     connect(restoreData, &QAction::triggered, this, &Criteria1DWidget::on_actionRestoreData);
 
+    connect(saveChanges, &QAction::triggered, this, &Criteria1DWidget::on_actionSave);
+
     connect(forceNumericalFlag, &QAction::toggled, this, &Criteria1DWidget::on_action_forceNumerical);
 
     connect(saveButton, &QPushButton::clicked, this, &Criteria1DWidget::on_actionSave);
@@ -602,7 +637,6 @@ Criteria1DWidget::Criteria1DWidget()
 
 void Criteria1DWidget::on_actionOpenProject()
 {
-    _isRedraw = false;
     QString dataPath, projectPath;
 
     if (searchPath("DATA", _docPath, dataPath))
@@ -617,6 +651,7 @@ void Criteria1DWidget::on_actionOpenProject()
         return;
 
     myProject.initialize();
+
     bool isDeleteOutput = false;
     int myResult = myProject.initializeProject(projFileName, isDeleteOutput);
     if (myResult != CRIT1D_OK)
@@ -624,6 +659,9 @@ void Criteria1DWidget::on_actionOpenProject()
         QMessageBox::critical(nullptr, "Error", myProject.projectError);
         return;
     }
+
+    // block redraw
+    _isRedraw = false;
 
     QString title = "CRITERIA 1D PRO  " + QString(CRITERIA_VERSION) + " - " + myProject.getProjectName();
     setWindowTitle(title);
@@ -679,7 +717,6 @@ void Criteria1DWidget::on_actionNewProject()
     {
         QString dataPath;
         QString projectName = dialog.getProjectName();
-        projectName = projectName.simplified().remove(' ');
         if (! searchPath("DATA", _docPath, dataPath))
         {
             QMessageBox::critical(nullptr, "failed", "Missing CRITERIA1D/DATA directory.");
@@ -688,11 +725,12 @@ void Criteria1DWidget::on_actionNewProject()
 
         dataPath += "/";
         QString completePath = dataPath + PATH_PROJECT + projectName;
-        if(!QDir().mkdir(completePath))
+        if (QDir(completePath).exists())
         {
             QMessageBox::StandardButton confirm;
-            QString msg = "Project " + completePath + " already exists, do you want to overwrite it?";
-            confirm = QMessageBox::question(nullptr, "Warning", msg, QMessageBox::Yes|QMessageBox::No, QMessageBox::Yes);
+            QString msg = "Project " + completePath + " already exists, do you want to overwrite it?\n"
+                          "All its content will be deleted.";
+            confirm = QMessageBox::question(nullptr, "Warning", msg, QMessageBox::Yes|QMessageBox::No, QMessageBox::No);
 
             if (confirm == QMessageBox::Yes)
             {
@@ -700,14 +738,18 @@ void Criteria1DWidget::on_actionNewProject()
                 QDir().mkdir(completePath + "/data");
             }
             else
-            {
                 return;
-            }
         }
         else
         {
+            if (! QDir().mkdir(completePath))
+            {
+                QMessageBox::critical(nullptr, "failed", "Error in creating directory: " + completePath);
+                return;
+            }
             QDir().mkdir(completePath + "/data");
         }
+
         // copy template computational units
         if (!QFile::copy(dataPath + PATH_TEMPLATE + "template_comp_units.db",
                          completePath + "/data/" + "comp_units.db"))
@@ -739,7 +781,7 @@ void Criteria1DWidget::on_actionNewProject()
         else if (dialog.getSoilDbOption() == CHOOSE_DB)
         {
             QString soilPath = dialog.getDbSoilCompletePath();
-            dbSoilFileName = QFileInfo(soilPath).baseName()+".db";
+            dbSoilFileName = QFileInfo(soilPath).completeBaseName() + ".db";
             if (! QFile::copy(soilPath, completePath+"/data/" + dbSoilFileName))
             {
                 QMessageBox::critical(nullptr, "Copy failed", "Error in copying " + soilPath);
@@ -770,7 +812,7 @@ void Criteria1DWidget::on_actionNewProject()
         else if (dialog.getMeteoDbOption() == CHOOSE_DB)
         {
             QString meteoPath = dialog.getDbMeteoCompletePath();
-            dbMeteoFileName = QFileInfo(meteoPath).baseName() + ".db";
+            dbMeteoFileName = QFileInfo(meteoPath).completeBaseName() + ".db";
             if (! QFile::copy(meteoPath, completePath + "/data/" + dbMeteoFileName))
             {
                 QMessageBox::critical(nullptr, "Copy failed", "Error in copying " + meteoPath);
@@ -792,7 +834,7 @@ void Criteria1DWidget::on_actionNewProject()
         else if (dialog.getCropDbOption() == CHOOSE_DB)
         {
             QString cropPath = dialog.getDbCropCompletePath();
-            dbCropFileName = QFileInfo(cropPath).baseName()+".db";
+            dbCropFileName = QFileInfo(cropPath).completeBaseName() + ".db";
             if (! QFile::copy(cropPath, completePath+"/data/" + dbCropFileName))
             {
                 QMessageBox::critical(nullptr, "Copy failed", "Error in copying " + cropPath);
@@ -800,21 +842,22 @@ void Criteria1DWidget::on_actionNewProject()
             }
         }
 
-        // write .ini
-        QSettings* projectSetting = new QSettings(dataPath+PATH_PROJECT+projectName+"/"+projectName+".ini", QSettings::IniFormat);
-        projectSetting->beginGroup("software");
-                projectSetting->setValue("software", "CRITERIA1D");
-        projectSetting->endGroup();
-        projectSetting->beginGroup("project");
-                projectSetting->setValue("path", "./");
-                projectSetting->setValue("name", projectName);
-                projectSetting->setValue("db_soil", "./data/" + dbSoilFileName);
-                projectSetting->setValue("db_meteo", "./data/" + dbMeteoFileName);
-                projectSetting->setValue("db_crop", "./data/" + dbCropFileName);
-                projectSetting->setValue("db_comp_units", "./data/comp_units.db");
-                projectSetting->setValue("db_output", "./output/" + projectName + ".db");
-        projectSetting->endGroup();
-        projectSetting->sync();
+        // write project .ini
+        QSettings projectSetting(dataPath + PATH_PROJECT + projectName + "/"
+                                     + projectName + ".ini", QSettings::IniFormat);
+        projectSetting.beginGroup("software");
+                projectSetting.setValue("software", "CRITERIA1D");
+        projectSetting.endGroup();
+        projectSetting.beginGroup("project");
+                projectSetting.setValue("path", "./");
+                projectSetting.setValue("name", projectName);
+                projectSetting.setValue("db_soil", "./data/" + dbSoilFileName);
+                projectSetting.setValue("db_meteo", "./data/" + dbMeteoFileName);
+                projectSetting.setValue("db_crop", "./data/" + dbCropFileName);
+                projectSetting.setValue("db_comp_units", "./data/comp_units.db");
+                projectSetting.setValue("db_output", "./output/" + projectName + ".db");
+        projectSetting.endGroup();
+        projectSetting.sync();
 
         QMessageBox::information(nullptr, "Success!", "project created: " + dataPath + PATH_PROJECT + projectName);
     }
@@ -924,10 +967,11 @@ void Criteria1DWidget::openCropDB(QString newDbCropName)
 
 void Criteria1DWidget::on_actionOpenMeteoDB()
 {
-    QString dbMeteoName = QFileDialog::getOpenFileName(this, tr("Open meteo database"), "", tr("SQLite files or XML (*.db *xml)"));
+    QString dbMeteoName = QFileDialog::getOpenFileName(this, tr("Open meteo database"), "",
+                                                       tr("SQLite files or XML (*.db *.xml)"));
     if (! dbMeteoName.isEmpty())
     {
-        if (dbMeteoName.right(3) == "xml")
+        if (dbMeteoName.endsWith(".xml", Qt::CaseInsensitive))
             myProject.setIsXmlGrid(true);
         else
             myProject.setIsXmlGrid(false);
@@ -1329,7 +1373,8 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
         cropSowingValue->setVisible(false);
         cropCycleMaxValue->setVisible(false);
     }
-    maxKcValue->setText(QLocale().toString(myProject.myCase.crop.kcMax));
+
+    maxKcValue->setText(numberToText(myProject.myCase.crop.kcMax));
 
     // LAI parameters
     LAIminValue->setValue(myProject.myCase.crop.LAImin);
@@ -1338,24 +1383,25 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
     {
         LAIgrass->setVisible(true);
         LAIgrassValue->setVisible(true);
-        LAIgrassValue->setText(QLocale().toString(myProject.myCase.crop.LAIgrass));
+        LAIgrassValue->setText(numberToText(myProject.myCase.crop.LAIgrass));
     }
     else
     {
         LAIgrass->setVisible(false);
         LAIgrassValue->setVisible(false);
     }
-    thermalThresholdValue->setText(QLocale().toString(myProject.myCase.crop.thermalThreshold));
-    upperThermalThresholdValue->setText(QLocale().toString(myProject.myCase.crop.upperThermalThreshold));
-    degreeDaysEmergenceValue->setText(QString::number(myProject.myCase.crop.degreeDaysEmergence));
-    degreeDaysLaiIncreaseValue->setText(QString::number(myProject.myCase.crop.degreeDaysIncrease));
-    degreeDaysLaiDecreaseValue->setText(QString::number(myProject.myCase.crop.degreeDaysDecrease));
-    LAIcurveAValue->setText(QLocale().toString(myProject.myCase.crop.LAIcurve_a));
-    LAIcurveBValue->setText(QLocale().toString(myProject.myCase.crop.LAIcurve_b));
+
+    thermalThresholdValue->setText(numberToText(myProject.myCase.crop.thermalThreshold));
+    upperThermalThresholdValue->setText(numberToText(myProject.myCase.crop.upperThermalThreshold));
+    degreeDaysEmergenceValue->setText(numberToText(myProject.myCase.crop.degreeDaysEmergence));
+    degreeDaysLaiIncreaseValue->setText(numberToText(myProject.myCase.crop.degreeDaysIncrease));
+    degreeDaysLaiDecreaseValue->setText(numberToText(myProject.myCase.crop.degreeDaysDecrease));
+    LAIcurveAValue->setText(numberToText(myProject.myCase.crop.LAIcurve_a));
+    LAIcurveBValue->setText(numberToText(myProject.myCase.crop.LAIcurve_b));
 
     // root parameters
-    rootDepthZeroValue->setText(QLocale().toString(myProject.myCase.crop.roots.rootDepthMin));
-    rootDepthMaxValue->setText(QLocale().toString(myProject.myCase.crop.roots.rootDepthMax));
+    rootDepthZeroValue->setText(numberToText(myProject.myCase.crop.roots.rootDepthMin));
+    rootDepthMaxValue->setText(numberToText(myProject.myCase.crop.roots.rootDepthMax));
     shapeDeformationValue->setValue(myProject.myCase.crop.roots.shapeDeformation);
     rootShapeComboBox->setCurrentText(QString::fromStdString(root::getRootDistributionTypeString(myProject.myCase.crop.roots.rootShape)));
 
@@ -1370,8 +1416,9 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
         rootDegreeDaysGrowthValue->setVisible(true);
         rootDegreeDaysGrowthValue->setText(QString::number(myProject.myCase.crop.roots.degreeDaysRootGrowth));
     }
+
     // irrigation parameters
-    irrigationVolumeValue->setText(QLocale().toString(myProject.myCase.crop.irrigationVolume));
+    irrigationVolumeValue->setText(numberToText(myProject.myCase.crop.irrigationVolume));
     if (irrigationVolumeValue->text() == "0")
     {
         irrigationShiftValue->setValue(0);
@@ -1381,7 +1428,7 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
         degreeDaysEndValue->setText(nullptr);
         degreeDaysEndValue->setEnabled(false);
     }
-    else if (QLocale().toDouble(irrigationVolumeValue->text()) > 0)
+    else if (myProject.myCase.crop.irrigationVolume > 0)
     {
         irrigationShiftValue->setEnabled(true);
         irrigationShiftValue->setValue(myProject.myCase.crop.irrigationShift);
@@ -1390,6 +1437,7 @@ void Criteria1DWidget::updateCropParam(QString idCrop)
         degreeDaysEndValue->setEnabled(true);
         degreeDaysEndValue->setText(QString::number(myProject.myCase.crop.degreeDaysEndIrrigation));
     }
+
     // water stress parameters
     psiLeafValue->setText(QString::number(myProject.myCase.crop.psiLeaf));
     rawFractionValue->setValue(myProject.myCase.crop.fRAW);
@@ -1403,6 +1451,13 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
 {
     if (idMeteo.isEmpty())
         return;
+
+    struct UnblockLastYear
+    {
+        QComboBox* combo;
+        ~UnblockLastYear() { combo->blockSignals(false); }
+
+    } unblockGuard{&lastYearListComboBox};
 
     // clear prev year list
     firstYearListComboBox.blockSignals(true);
@@ -1538,13 +1593,15 @@ void Criteria1DWidget::on_actionChooseMeteo(QString idMeteo)
             firstYearListComboBox.addItem(_yearList[i]);
         }
     }
-
-    lastYearListComboBox.blockSignals(false);
 }
 
 
 void Criteria1DWidget::on_actionChooseFirstYear(QString year)
 {
+    // the combo box has been cleared
+    if (year.isEmpty())
+        return;
+
     lastYearListComboBox.blockSignals(true);
     lastYearListComboBox.clear();
 
@@ -1553,16 +1610,14 @@ void Criteria1DWidget::on_actionChooseFirstYear(QString year)
     const int index = _yearList.indexOf(year);
 
     // add consecutive valid years
-    for (int i = index+1; i < _yearList.size(); i++)
+    for (int i = index+1; i < _yearList.size(); ++i)
     {
         if (_yearList[i].toInt() == _yearList[i-1].toInt()+1)
         {
             lastYearListComboBox.addItem(_yearList[i]);
         }
         else
-        {
             break;
-        }
     }
 
     updateMeteoPointData();
@@ -1572,6 +1627,12 @@ void Criteria1DWidget::on_actionChooseFirstYear(QString year)
 
 void Criteria1DWidget::on_actionChooseLastYear(QString year)
 {
+    // the combo box has been cleared
+    if (year.isEmpty())
+        return;
+
+    constexpr int MAX_YEARS = 10;
+
     if (year.toInt() - this->firstYearListComboBox.currentText().toInt() > MAX_YEARS)
     {
         QString msg = "Period is too long: maximum " + QString::number(MAX_YEARS) + " years";
@@ -1663,20 +1724,19 @@ bool Criteria1DWidget::updateMeteoPointData()
 
         if (_isOnlyOneYear)
         {
-            // copy values to previous year
-            Crit3DDate myDate = Crit3DDate(lastYear, 1, 1);
-            Crit3DDate prevDate = Crit3DDate(firstYear, 1, 1);
-            for (int i = 0; i < 365; i++)
+            const Crit3DDate lastPrevDate(31, 12, firstYear);
+            for (Crit3DDate prevDate(1, 1, firstYear); prevDate <= lastPrevDate; ++prevDate)
             {
+                // same day of lastYear (February 29th is copied from 28th)
+                const bool isFeb29 = (prevDate.month == 2 && prevDate.day == 29);
+                const Crit3DDate myDate(isFeb29 ? 28 : prevDate.day, prevDate.month, lastYear);
+
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureMin, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMin));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureMax, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMax));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureAvg, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureAvg));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyPrecipitation, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyPrecipitation));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyWaterTableDepth, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyWaterTableDepth));
-                ++myDate;
-                ++prevDate;
             }
-            // todo leap year
         }
     }
     else
@@ -1688,20 +1748,20 @@ bool Criteria1DWidget::updateMeteoPointData()
                 QMessageBox::critical(nullptr, "Error! ", errorStr + " year: " + QString::number(lastYear));
                 return false;
             }
-            // copy values to previous year
-            Crit3DDate myDate = Crit3DDate(lastYear, 1, 1);
-            Crit3DDate prevDate = Crit3DDate(firstYear, 1, 1);
-            for (int i = 0; i < 365; i++)
+
+            const Crit3DDate lastPrevDate(31, 12, firstYear);
+            for (Crit3DDate prevDate(1, 1, firstYear); prevDate <= lastPrevDate; ++prevDate)
             {
+                // same day of lastYear (February 29th is copied from 28th)
+                const bool isFeb29 = (prevDate.month == 2 && prevDate.day == 29);
+                const Crit3DDate myDate(isFeb29 ? 28 : prevDate.day, prevDate.month, lastYear);
+
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureMin, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMin));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureMax, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureMax));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyAirTemperatureAvg, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyAirTemperatureAvg));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyPrecipitation, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyPrecipitation));
                 myProject.myCase.meteoPoint.setMeteoPointValueD(prevDate, dailyWaterTableDepth, myProject.myCase.meteoPoint.getMeteoPointValueD(myDate, dailyWaterTableDepth));
-                ++myDate;
-                ++prevDate;
             }
-            // todo leap year
         }
         else
         {
@@ -1892,31 +1952,32 @@ bool Criteria1DWidget::updateCrop()
         myProject.myCase.crop.plantCycle = NODATA;
     }
 
-    myProject.myCase.crop.kcMax = QLocale().toDouble(maxKcValue->text());
+    myProject.myCase.crop.kcMax = textToDouble(maxKcValue->text());
 
     // LAI
     myProject.myCase.crop.LAImin = LAIminValue->value();
     myProject.myCase.crop.LAImax = LAImaxValue->value();
     if (myProject.myCase.crop.type == TREE)
     {
-        myProject.myCase.crop.LAIgrass = QLocale().toDouble(LAIgrassValue->text());
+        myProject.myCase.crop.LAIgrass = textToDouble(LAIgrassValue->text());
     }
     else
     {
         myProject.myCase.crop.LAIgrass = NODATA;
     }
-    myProject.myCase.crop.thermalThreshold = QLocale().toDouble(thermalThresholdValue->text());
-    myProject.myCase.crop.upperThermalThreshold = QLocale().toDouble(upperThermalThresholdValue->text());
-    myProject.myCase.crop.LAIcurve_a = QLocale().toDouble(LAIcurveAValue->text());
-    myProject.myCase.crop.LAIcurve_b = QLocale().toDouble(LAIcurveBValue->text());
 
-    myProject.myCase.crop.degreeDaysEmergence = degreeDaysEmergenceValue->text().toDouble();
-    myProject.myCase.crop.degreeDaysIncrease = degreeDaysLaiIncreaseValue->text().toDouble();
-    myProject.myCase.crop.degreeDaysDecrease = degreeDaysLaiDecreaseValue->text().toDouble();
+    myProject.myCase.crop.thermalThreshold = textToDouble(thermalThresholdValue->text());
+    myProject.myCase.crop.upperThermalThreshold = textToDouble(upperThermalThresholdValue->text());
+    myProject.myCase.crop.LAIcurve_a = textToDouble(LAIcurveAValue->text());
+    myProject.myCase.crop.LAIcurve_b = textToDouble(LAIcurveBValue->text());
+
+    myProject.myCase.crop.degreeDaysEmergence = textToDouble(degreeDaysEmergenceValue->text());
+    myProject.myCase.crop.degreeDaysIncrease = textToDouble(degreeDaysLaiIncreaseValue->text());
+    myProject.myCase.crop.degreeDaysDecrease = textToDouble(degreeDaysLaiDecreaseValue->text());
 
     // root
-    myProject.myCase.crop.roots.rootDepthMin = QLocale().toDouble(rootDepthZeroValue->text());
-    myProject.myCase.crop.roots.rootDepthMax = QLocale().toDouble(rootDepthMaxValue->text());
+    myProject.myCase.crop.roots.rootDepthMin = textToDouble(rootDepthZeroValue->text());
+    myProject.myCase.crop.roots.rootDepthMax = textToDouble(rootDepthMaxValue->text());
     myProject.myCase.crop.roots.shapeDeformation = shapeDeformationValue->value();
     myProject.myCase.crop.roots.rootShape = root::getRootDistributionTypeFromString(rootShapeComboBox->currentText().toStdString());
     if (myProject.myCase.crop.isRootStatic())
@@ -1925,7 +1986,7 @@ bool Criteria1DWidget::updateCrop()
     }
     else
     {
-        myProject.myCase.crop.roots.degreeDaysRootGrowth = rootDegreeDaysGrowthValue->text().toInt();
+        myProject.myCase.crop.roots.degreeDaysRootGrowth = textToInt(rootDegreeDaysGrowthValue->text());
     }
 
     // irrigation
@@ -1937,7 +1998,7 @@ bool Criteria1DWidget::updateCrop()
         return false;
     }
 
-    double volume = QLocale().toDouble(irrigationVolumeValue->text());
+    double volume = textToDouble(irrigationVolumeValue->text());
     if (isEqual(volume, 0.))
     {
         myProject.myCase.crop.irrigationVolume = 0;
@@ -1949,7 +2010,7 @@ bool Criteria1DWidget::updateCrop()
     {
         if (irrigationShiftValue->value() == 0)
         {
-            errorStr = "irrigation shift sould be > 0";
+            errorStr = "irrigation shift should be > 0";
             QMessageBox::critical(nullptr, "Error irrigation update", errorStr);
             return false;
         }
@@ -1961,8 +2022,8 @@ bool Criteria1DWidget::updateCrop()
         }
         myProject.myCase.crop.irrigationVolume = volume;
         myProject.myCase.crop.irrigationShift = irrigationShiftValue->value();
-        myProject.myCase.crop.degreeDaysStartIrrigation = QLocale().toInt(degreeDaysStartValue->text());
-        myProject.myCase.crop.degreeDaysEndIrrigation = QLocale().toInt(degreeDaysEndValue->text());
+        myProject.myCase.crop.degreeDaysStartIrrigation = textToInt(degreeDaysStartValue->text());
+        myProject.myCase.crop.degreeDaysEndIrrigation = textToInt(degreeDaysEndValue->text());
     }
 
     // water stress
@@ -2193,28 +2254,28 @@ bool Criteria1DWidget::checkCropIsChanged()
         return _isCropChanged;
     }
 
-    if (myCropFromDB.type == TREE && myCropFromDB.LAIgrass != QLocale().toDouble(LAIgrassValue->text()))
+    if ( myCropFromDB.type == TREE && myCropFromDB.LAIgrass != textToDouble(LAIgrassValue->text()) )
     {
         _isCropChanged = true;
         return _isCropChanged;
     }
 
     // degree days
-    if ( ! isEqual(myCropFromDB.thermalThreshold, QLocale().toDouble(thermalThresholdValue->text()))
-            || ! isEqual(myCropFromDB.upperThermalThreshold, QLocale().toDouble(upperThermalThresholdValue->text()))
-            || ! isEqual(myCropFromDB.LAIcurve_a, QLocale().toDouble(LAIcurveAValue->text()))
-            || ! isEqual(myCropFromDB.LAIcurve_b, QLocale().toDouble(LAIcurveBValue->text()))
-            || myCropFromDB.degreeDaysEmergence != degreeDaysEmergenceValue->text().toDouble()
-            || myCropFromDB.degreeDaysIncrease != degreeDaysLaiIncreaseValue->text().toDouble()
-            || myCropFromDB.degreeDaysDecrease != degreeDaysLaiDecreaseValue->text().toDouble() )
+    if ( ! isEqual(myCropFromDB.thermalThreshold, textToDouble(thermalThresholdValue->text()))
+            || ! isEqual(myCropFromDB.upperThermalThreshold, textToDouble(upperThermalThresholdValue->text()))
+            || ! isEqual(myCropFromDB.LAIcurve_a, textToDouble(LAIcurveAValue->text()))
+            || ! isEqual(myCropFromDB.LAIcurve_b, textToDouble(LAIcurveBValue->text()))
+            || myCropFromDB.degreeDaysEmergence != textToDouble(degreeDaysEmergenceValue->text())
+            || myCropFromDB.degreeDaysIncrease != textToDouble(degreeDaysLaiIncreaseValue->text())
+            || myCropFromDB.degreeDaysDecrease != textToDouble(degreeDaysLaiDecreaseValue->text()) )
     {
         _isCropChanged = true;
         return _isCropChanged;
     }
 
     // roots
-    if(! isEqual(myCropFromDB.roots.rootDepthMin, QLocale().toDouble(rootDepthZeroValue->text()))
-            || ! isEqual(myCropFromDB.roots.rootDepthMax, QLocale().toDouble(rootDepthMaxValue->text()))
+    if(! isEqual(myCropFromDB.roots.rootDepthMin, textToDouble(rootDepthZeroValue->text()))
+            || ! isEqual(myCropFromDB.roots.rootDepthMax, textToDouble(rootDepthMaxValue->text()))
             || ! isEqual(myCropFromDB.roots.shapeDeformation, shapeDeformationValue->value())
             || myCropFromDB.roots.rootShape != root::getRootDistributionTypeFromString(rootShapeComboBox->currentText().toStdString()))
     {
@@ -2223,7 +2284,7 @@ bool Criteria1DWidget::checkCropIsChanged()
     }
     if (! myCropFromDB.isRootStatic())
     {
-        if ( myCropFromDB.roots.degreeDaysRootGrowth != rootDegreeDaysGrowthValue->text().toInt() )
+        if ( myCropFromDB.roots.degreeDaysRootGrowth != textToInt(rootDegreeDaysGrowthValue->text()) )
         {
             _isCropChanged = true;
             return _isCropChanged;
@@ -2231,7 +2292,7 @@ bool Criteria1DWidget::checkCropIsChanged()
     }
 
     // water needs
-    if( ! isEqual(myCropFromDB.kcMax, QLocale().toDouble(maxKcValue->text()))
+    if( ! isEqual(myCropFromDB.kcMax, textToDouble(maxKcValue->text()))
        || ! (myCropFromDB.psiLeaf == psiLeafValue->text().toInt())
        || ! isEqual(myCropFromDB.fRAW, rawFractionValue->value())
        || ! isEqual(myCropFromDB.stressTolerance, stressToleranceValue->value()) )
@@ -2241,22 +2302,21 @@ bool Criteria1DWidget::checkCropIsChanged()
     }
 
     // irrigation parameters
-    if(irrigationShiftValue->isVisible())
+    // irrigation parameters (always checked, even if the irrigation tab is not the current one)
+    const double irrigationVolume = textToDouble(irrigationVolumeValue->text());
+    if (! isEqual(myCropFromDB.irrigationVolume, irrigationVolume))
     {
-        if(! isEqual(myCropFromDB.irrigationVolume, QLocale().toDouble(irrigationVolumeValue->text())) )
+        _isCropChanged = true;
+        return _isCropChanged;
+    }
+    if (irrigationVolume > 0)
+    {
+        if ( myCropFromDB.irrigationShift != irrigationShiftValue->value()
+            || myCropFromDB.degreeDaysStartIrrigation != textToInt(degreeDaysStartValue->text())
+            || myCropFromDB.degreeDaysEndIrrigation != textToInt(degreeDaysEndValue->text()) )
         {
             _isCropChanged = true;
             return _isCropChanged;
-        }
-        if (QLocale().toDouble(irrigationVolumeValue->text()) > 0)
-        {
-            if ( myCropFromDB.irrigationShift != irrigationShiftValue->value()
-                || myCropFromDB.degreeDaysStartIrrigation != degreeDaysStartValue->text().toInt()
-                || myCropFromDB.degreeDaysEndIrrigation != degreeDaysEndValue->text().toInt() )
-            {
-                _isCropChanged = true;
-                return _isCropChanged;
-            }
         }
     }
 
@@ -2267,7 +2327,7 @@ bool Criteria1DWidget::checkCropIsChanged()
 
 void Criteria1DWidget::irrigationVolumeChanged()
 {
-    double irrigationVolume = QLocale().toDouble(irrigationVolumeValue->text());
+    double irrigationVolume = textToDouble(irrigationVolumeValue->text());
 
     if (irrigationVolume == 0)
     {
@@ -2355,7 +2415,10 @@ void Criteria1DWidget::on_actionViewWeather()
     }
 
     Crit3DMeteoSettings* meteoSettings = new Crit3DMeteoSettings();
+
     Crit3DMeteoWidget* meteoWidgetPoint = new Crit3DMeteoWidget(myProject.isXmlMeteoGrid(), myProject.path, meteoSettings);
+    meteoWidgetPoint->setAttribute(Qt::WA_DeleteOnClose);
+    connect(meteoWidgetPoint, &QObject::destroyed, [meteoSettings]() { delete meteoSettings; });
 
     QDate lastDate = getQDate(myProject.myCase.meteoPoint.getLastDailyData());
     meteoWidgetPoint->setCurrentDate(lastDate);
@@ -2373,7 +2436,9 @@ void Criteria1DWidget::on_actionViewSoil()
     }
 
     QString imgPath = _docPath + "/img/";
+
     Crit3DSoilWidget* soilWidget = new Crit3DSoilWidget(imgPath);
+    soilWidget->setAttribute(Qt::WA_DeleteOnClose);
     soilWidget->setDbSoil(myProject.dbSoil, soilListComboBox.currentText());
 }
 

@@ -16,6 +16,7 @@
         QGroupBox *createSoilGroup();
         QGroupBox *createMeteoGroup();
         QGroupBox *createCropGroup();
+
         void chooseSoilDb();
         void chooseMeteoDb();
         void chooseCropDb();
@@ -23,9 +24,14 @@
         void hideMeteoName();
         void hideCropName();
 
-        QString getDbSoilCompletePath() const;
-        QString getDbMeteoCompletePath() const;
-        QString getDbCropCompletePath() const;
+        QString getDbSoilCompletePath() const
+        { return dbSoilCompletePath; }
+
+        QString getDbMeteoCompletePath() const
+        { return dbMeteoCompletePath; }
+
+        QString getDbCropCompletePath() const
+        { return dbCropCompletePath; }
 
         int getSoilDbOption();
         int getMeteoDbOption();
@@ -37,9 +43,6 @@
 
     private:
         QLineEdit* projectName;
-        QGroupBox *soilGroup();
-        QGroupBox *meteoGroup();
-        QGroupBox *cropGroup();
 
         QRadioButton *newSoil;
         QRadioButton *defaultSoil;

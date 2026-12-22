@@ -1,13 +1,6 @@
 #ifndef CRITERIA1DWIDGET_H
 #define CRITERIA1DWIDGET_H
 
-    #ifndef MAX_YEARS
-        #define MAX_YEARS 10
-    #endif
-    #ifndef DBMETEOGRID_H
-        #include "dbMeteoGrid.h"
-    #endif
-
     #include <QWidget>
     #include <QComboBox>
     #include <QGroupBox>
@@ -22,6 +15,7 @@
     #include "tabIrrigation.h"
     #include "tabWaterContent.h"
     #include "tabCarbonNitrogen.h"
+    #include "dbMeteoGrid.h"
 
 
     class Criteria1DWidget : public QWidget

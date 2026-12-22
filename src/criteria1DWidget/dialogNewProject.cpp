@@ -1,5 +1,23 @@
 #include "dialogNewProject.h"
 
+
+// the name is used as a directory name: it must not refer to other directories
+static bool isValidProjectName(const QString &projectName)
+{
+    if (projectName.isEmpty())
+        return false;
+
+    const QString forbiddenChars = "\\/:*?\"<>|.";
+    for (const QChar &c : projectName)
+    {
+        if (forbiddenChars.contains(c) || ! c.isPrint())
+            return false;
+    }
+
+    return true;
+}
+
+
 DialogNewProject::DialogNewProject()
 {
     setWindowTitle("New Project");
@@ -33,8 +51,8 @@ DialogNewProject::DialogNewProject()
 
     show();
     exec();
-
 }
+
 
 QGroupBox *DialogNewProject::createSoilGroup()
 {
@@ -46,7 +64,6 @@ QGroupBox *DialogNewProject::createSoilGroup()
     chooseSoil = new QRadioButton(tr("&Choose Db"));
 
     newSoil->setChecked(true);
-
 
     QVBoxLayout *vbox = new QVBoxLayout;
     vbox->addWidget(newSoil);
@@ -64,9 +81,9 @@ QGroupBox *DialogNewProject::createSoilGroup()
     return groupBox;
 }
 
+
 QGroupBox *DialogNewProject::createMeteoGroup()
 {
-
     QGroupBox *groupBox = new QGroupBox(tr("Select METEO db"));
 
     newMeteo = new QRadioButton(tr("&New Db"));
@@ -74,7 +91,6 @@ QGroupBox *DialogNewProject::createMeteoGroup()
     chooseMeteo = new QRadioButton(tr("&Choose Db"));
 
     newMeteo->setChecked(true);
-
 
     QVBoxLayout *vbox = new QVBoxLayout;
     vbox->addWidget(newMeteo);
@@ -92,16 +108,15 @@ QGroupBox *DialogNewProject::createMeteoGroup()
     return groupBox;
 }
 
+
 QGroupBox *DialogNewProject::createCropGroup()
 {
-
     QGroupBox *groupBox = new QGroupBox(tr("Select CROP parameters db"));
 
     defaultCrop = new QRadioButton(tr("&Default Db"));
     chooseCrop = new QRadioButton(tr("&Choose Db"));
 
     defaultCrop->setChecked(true);
-
 
     QVBoxLayout *vbox = new QVBoxLayout;
     vbox->addWidget(defaultCrop);
@@ -118,15 +133,24 @@ QGroupBox *DialogNewProject::createCropGroup()
     return groupBox;
 }
 
+
 void DialogNewProject::done(int res)
 {
     if(res)  // ok was pressed
     {
-        if (projectName->text().isEmpty())
+        if (getProjectName().isEmpty())
         {
             QMessageBox::information(nullptr, "Missing project name", "Insert project name");
             return;
         }
+
+        if (! isValidProjectName(getProjectName()))
+        {
+            QMessageBox::information(nullptr, "Wrong project name",
+                                     "The project name cannot contain any of these characters: . \\ / : * ? \" < > |");
+            return;
+        }
+
         QDialog::done(QDialog::Accepted);
         return;
 
@@ -138,25 +162,12 @@ void DialogNewProject::done(int res)
     }
 }
 
+
 QString DialogNewProject::getProjectName() const
 {
-    return projectName->text();
+    return projectName->text().simplified().remove(' ');
 }
 
-QString DialogNewProject::getDbSoilCompletePath() const
-{
-    return dbSoilCompletePath;
-}
-
-QString DialogNewProject::getDbMeteoCompletePath() const
-{
-    return dbMeteoCompletePath;
-}
-
-QString DialogNewProject::getDbCropCompletePath() const
-{
-    return dbCropCompletePath;
-}
 
 void DialogNewProject::chooseSoilDb()
 {
@@ -171,6 +182,7 @@ void DialogNewProject::chooseSoilDb()
     dbSoilName->setText(QFileInfo(dbSoilCompletePath).baseName());
 }
 
+
 void DialogNewProject::chooseMeteoDb()
 {
     dbMeteoCompletePath = QFileDialog::getOpenFileName(this, tr("Open meteo db"), "", tr("SQLite files (*.db)"));
@@ -183,6 +195,7 @@ void DialogNewProject::chooseMeteoDb()
     dbMeteoName->setVisible(true);
     dbMeteoName->setText(QFileInfo(dbMeteoCompletePath).baseName());
 }
+
 
 void DialogNewProject::chooseCropDb()
 {
@@ -197,6 +210,7 @@ void DialogNewProject::chooseCropDb()
     dbCropName->setText(QFileInfo(dbCropCompletePath).baseName());
 }
 
+
 void DialogNewProject::hideSoilName()
 {
     chooseSoil->setVisible(true);
@@ -204,12 +218,14 @@ void DialogNewProject::hideSoilName()
     dbSoilName->setText("");
 }
 
+
 void DialogNewProject::hideMeteoName()
 {
     chooseMeteo->setVisible(true);
     dbMeteoName->setVisible(false);
     dbMeteoName->setText("");
 }
+
 
 void DialogNewProject::hideCropName()
 {

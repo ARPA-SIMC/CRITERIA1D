@@ -40,7 +40,7 @@
         QBarSet *setPrec;
         QBarSet *setIrrigation;
         Callout *m_tooltip;
-
     };
+
 
 #endif // TABIRRIGATION_H

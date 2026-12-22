@@ -1,9 +1,12 @@
-#include "tabIrrigation.h"
+
 #include "commonConstants.h"
-#include "formInfo.h"
-#include "math.h"
-#include "criteria1DCase.h"
 #include "crit3dDate.h"
+#include "formInfo.h"
+#include "criteria1DCase.h"
+#include "tabIrrigation.h"
+
+#include <cmath>
+#include <memory>
 
 
 TabIrrigation::TabIrrigation()
@@ -114,7 +117,7 @@ TabIrrigation::TabIrrigation()
     connect(seriesActualTransp, &QLineSeries::hovered, this, &TabIrrigation::tooltipEvapTransp);
     connect(seriesMaxEvap, &QLineSeries::hovered, this, &TabIrrigation::tooltipEvapTransp);
     connect(seriesActualEvap, &QLineSeries::hovered, this, &TabIrrigation::tooltipEvapTransp);
-    connect(seriesPrecIrr, &QHorizontalBarSeries::hovered, this, &TabIrrigation::tooltipPrecIrr);
+    connect(seriesPrecIrr, &QBarSeries::hovered, this, &TabIrrigation::tooltipPrecIrr);
     foreach(QLegendMarker* marker, chart->legend()->markers())
     {
         if (marker->type() == QLegendMarker::LegendMarkerTypeXY)
@@ -163,20 +166,17 @@ void TabIrrigation::computeIrrigation(Crit1DCase &myCase, int firstYear, int las
     seriesActualEvap->clear();
     categories.clear();
 
-    if (setPrec!= nullptr)
-    {
-        seriesPrecIrr->remove(setPrec);
-        setPrec = new QBarSet("Precipitation [mm]");
-        setPrec->setColor(QColor(Qt::blue));
-        setPrec->setBorderColor(QColor(Qt::blue));
-    }
-    if (setIrrigation!= nullptr)
-    {
-        seriesPrecIrr->remove(setIrrigation);
-        setIrrigation = new QBarSet("Irrigation [mm]");
-        setIrrigation->setColor(QColor(16,183,235,255));
-        setIrrigation->setBorderColor(QColor(16,183,235,255));
-    }
+    seriesPrecIrr->clear(); // removes and deletes existing QBarSets
+    setPrec = nullptr;
+    setIrrigation = nullptr;
+
+    auto newSetPrec = std::make_unique<QBarSet>("Precipitation [mm]");
+    newSetPrec->setColor(QColor(Qt::blue));
+    newSetPrec->setBorderColor(QColor(Qt::blue));
+
+    auto newSetIrrigation = std::make_unique<QBarSet>("Irrigation [mm]");
+    newSetIrrigation->setColor(QColor(16, 183, 235, 255));
+    newSetIrrigation->setBorderColor(QColor(16, 183, 235, 255));
 
     // initialize crop and water
     myCase.crop.initialize(myCase.meteoPoint.latitude, nrLayers, totalSoilDepth, currentDoy);
@@ -186,7 +186,8 @@ void TabIrrigation::computeIrrigation(Crit1DCase &myCase, int firstYear, int las
     std::string errorString;
     int step = formInfo.start("Compute model...", (lastYear-firstYear+2)*365);
     int cont = 0;
-    int doy = 0;
+    int dayIndex = 0;       // days from January 1st of firstYear (starts from 0, as the bars index)
+
     for (Crit3DDate myDate = firstDate; myDate <= lastDate; ++myDate)
     {
         if ( (cont % step) == 0) formInfo.setValue(cont);
@@ -199,15 +200,18 @@ void TabIrrigation::computeIrrigation(Crit1DCase &myCase, int firstYear, int las
         // display only interval firstYear lastYear
         if (myDate.year >= firstYear)
         {
-            doy = doy+1; // if display 1 year this is the day Of year, otherwise count all days in that period
-            categories.append(QString::number(doy));
-            seriesLAI->append(doy, myCase.crop.LAI);
-            seriesMaxTransp->append(doy, myCase.output.dailyMaxTranspiration);
-            seriesActualTransp->append(doy, myCase.output.dailyTranspiration);
-            seriesMaxEvap->append(doy, myCase.output.dailyMaxEvaporation);
-            seriesActualEvap->append(doy, myCase.output.dailyEvaporation);
-            *setPrec << myCase.output.dailyPrec;
-            *setIrrigation << myCase.output.dailyIrrigation;
+            // if display 1 year this is the day of year, otherwise count all days in that period
+            categories.append(QString::number(dayIndex + 1));
+            seriesLAI->append(dayIndex, myCase.crop.LAI);
+            seriesMaxTransp->append(dayIndex, myCase.output.dailyMaxTranspiration);
+            seriesActualTransp->append(dayIndex, myCase.output.dailyTranspiration);
+            seriesMaxEvap->append(dayIndex, myCase.output.dailyMaxEvaporation);
+            seriesActualEvap->append(dayIndex, myCase.output.dailyEvaporation);
+
+            *newSetPrec << myCase.output.dailyPrec;
+            *newSetIrrigation << myCase.output.dailyIrrigation;
+
+            dayIndex++;
         }
 
         cont++; // formInfo update
@@ -215,6 +219,8 @@ void TabIrrigation::computeIrrigation(Crit1DCase &myCase, int firstYear, int las
 
     formInfo.close();
 
+    setPrec = newSetPrec.release();
+    setIrrigation = newSetIrrigation.release();
     seriesPrecIrr->append(setPrec);
     seriesPrecIrr->append(setIrrigation);
     axisX->append(categories);
@@ -232,18 +238,20 @@ void TabIrrigation::computeIrrigation(Crit1DCase &myCase, int firstYear, int las
         {
             marker->setVisible(true);
             marker->series()->setVisible(true);
-            QObject::connect(marker, &QLegendMarker::clicked, this, &TabIrrigation::handleMarkerClicked);
+            QObject::connect(marker, &QLegendMarker::clicked, this,
+                             &TabIrrigation::handleMarkerClicked, Qt::UniqueConnection);
         }
     }
 }
+
 
 void TabIrrigation::tooltipLAI(QPointF point, bool isShow)
 {
     if (isShow)
     {
         QDate xDate(_firstYear, 1, 1);
-        int doy = int(round(point.x())); // start from 0
-        xDate = xDate.addDays(doy);
+        int dayIndex  = int(std::round(point.x()));     // start from 0
+        xDate = xDate.addDays(dayIndex );
         m_tooltip->setText(QString("%1\nLAI: %2 [m2 m-2]").arg(xDate.toString("yyyy-MM-dd")).arg(point.y(), 0, 'f', 1));
         m_tooltip->setAnchor(point);
         m_tooltip->setZValue(11);
@@ -256,13 +264,14 @@ void TabIrrigation::tooltipLAI(QPointF point, bool isShow)
     }
 }
 
+
 void TabIrrigation::tooltipEvapTransp(QPointF point, bool isShow)
 {
     if (isShow)
     {
         QDate xDate(_firstYear, 1, 1);
-        int doy = int(round(point.x()));
-        xDate = xDate.addDays(doy);
+        int dayIndex  = int(std::round(point.x()));     // start from 0
+        xDate = xDate.addDays(dayIndex );
         m_tooltip->setText(xDate.toString("yyyy-MM-dd") + "\n" + QString::number(point.y(),'f', 2)+ " mm");
         m_tooltip->setAnchor(point);
         m_tooltip->setZValue(11);
@@ -274,7 +283,6 @@ void TabIrrigation::tooltipEvapTransp(QPointF point, bool isShow)
         m_tooltip->hide();
     }
 }
-
 
 
 void TabIrrigation::tooltipPrecIrr(bool isShow, int index, QBarSet *barset)
@@ -310,12 +318,11 @@ void TabIrrigation::tooltipPrecIrr(bool isShow, int index, QBarSet *barset)
     {
         m_tooltip->hide();
     }
-
 }
+
 
 void TabIrrigation::handleMarkerClicked()
 {
-
     QLegendMarker* marker = qobject_cast<QLegendMarker*> (sender());
     if (marker->type() == QLegendMarker::LegendMarkerTypeXY)
     {
@@ -356,9 +363,6 @@ void TabIrrigation::handleMarkerClicked()
         // Toggle visibility of series
         marker->series()->setVisible(!marker->series()->isVisible());
 
-        // change marker alpha, if series is not visible
-        qreal alpha = 1.0;
-
         // Turn legend marker back to visible, since otherwise hiding series also hides the marker
         foreach(QLegendMarker* marker, chart->legend()->markers())
         {
@@ -366,9 +370,8 @@ void TabIrrigation::handleMarkerClicked()
             {
                 marker->setVisible(true);
             }
-            if (!marker->series()->isVisible()) {
-                alpha = 0.5;
-            }
+
+            const qreal alpha = marker->series()->isVisible() ? 1.0 : 0.5;
 
             QColor color;
             QBrush brush = marker->labelBrush();

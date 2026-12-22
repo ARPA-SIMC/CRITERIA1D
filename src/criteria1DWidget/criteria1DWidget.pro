@@ -31,11 +31,12 @@ win32:{
     TARGET = criteria1DWidget
 }
 
-INCLUDEPATH += ../../agrolib/crit3dDate ../../agrolib/mathFunctions ../../agrolib/utilities  \
-            ../../agrolib/gis ../../agrolib/meteo ../../agrolib/soil ../../agrolib/dbMeteoGrid  \
-            ../../agrolib/crop ../../agrolib/cropDb ../../agrolib/qcustomplot ../../agrolib/commonDialogs \
-            ../../agrolib/commonChartElements ../../agrolib/meteoWidget ../../agrolib/soilWidget \
-            ../carbonNitrogen ../criteria1DModel
+INCLUDEPATH += ../../agrolib/crit3dDate ../../agrolib/mathFunctions ../../agrolib/gis   \
+             ../../agrolib/meteo ../../agrolib/soil ../../agrolib/crop ../../agrolib/cropDb \
+             ../../agrolib/utilities ../../agrolib/dbMeteoGrid \
+             ../../agrolib/qcustomplot ../../agrolib/commonDialogs \
+             ../../agrolib/commonChartElements ../../agrolib/meteoWidget ../../agrolib/soilWidget \
+             ../carbonNitrogen ../criteria1DModel
 
 
 SOURCES += \
