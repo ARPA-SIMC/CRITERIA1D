@@ -277,6 +277,50 @@ double computeInfiltration(std::vector<soil::Crit1DLayer> &soilLayers, double in
 
 
 /*!
+ * \brief maximum steady upward flux from the water table to a given height
+ * \param psi       [kPa] suction at the top (positive)
+ * \param height    [m] height above the water table
+ * \return flux q [mm day-1], solution of: height = integral(0, psi) K / (K + q) dpsi
+ */
+static double computeMaxSteadyRise(double psi, double height, const soil::Crit3DHorizon &horizon)
+{
+    const double psiMeters = soil::kPaToMeters(psi);                                        // [m]
+    if (psiMeters <= height)
+        return 0.0;
+
+    // suction nodes (logarithmic scale)
+    const int NR_NODES = 40;
+    const double psiMin = std::min(std::max(horizon.vanGenuchten.he, 0.01), 0.5 * psi);     // [kPa]
+    double h[NR_NODES], k[NR_NODES];                                                        // [m] [mm day-1]
+    const double ratio = log(std::max(psi / psiMin, 1.01)) / (NR_NODES - 2);
+
+    for (int j = 0; j < NR_NODES; j++)
+    {
+        const double currentPsi = (j == 0) ? 0.0 : psiMin * exp(ratio * (j - 1));           // [kPa]
+        const double satDegree = soil::degreeOfSaturationFromSignPsi(-currentPsi, horizon);
+        h[j] = soil::kPaToMeters(currentPsi);
+        k[j] = soil::waterConductivity(satDegree, horizon) * 10.0;                          // [cm day-1] -> [mm day-1]
+    }
+
+    // bisection
+    double qMin = 0.0;
+    double qMax = k[0] * (psiMeters / height - 1.0);
+    for (int iter = 0; iter < 25; iter++)
+    {
+        const double q = 0.5 * (qMin + qMax);
+        double z = 0.0;
+        for (int j = 1; j < NR_NODES; j++)
+            z += (h[j] - h[j-1]) * 0.5 * (k[j] / (k[j] + q) + k[j-1] / (k[j-1] + q));
+
+        if (z > height) qMin = q;
+        else qMax = q;
+    }
+
+    return qMin;
+}
+
+
+/*!
  * \brief compute capillary rise due to watertable
  * and compute current threshold for vertical drainage (soilLayers[i].critical)
  * \param soilLayers
@@ -284,13 +328,14 @@ double computeInfiltration(std::vector<soil::Crit1DLayer> &soilLayers, double in
  * \return capillary rise [mm]
  * \note depth of each layer is assigned at its center:
  *       layers with center below the water table are saturated
- * \note upward flux of each layer: k(psi) * (dPsi/dz - 1), reduced by REDUCTION_FACTOR
+ * \note the total upward flux to the layers above the water table cannot exceed
+ *       the maximum steady flux at the height of each layer, reduced by REDUCTION_FACTOR
  *       to take into account the soil inertia
  */
 double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double waterTableDepth)
 {
     // reduction of the upward flux (soil inertia). Set 1.0 to disable.
-    const double REDUCTION_FACTOR = 0.5;
+    const double REDUCTION_FACTOR = 1.0;
 
     const int nrLayers = int(soilLayers.size());
 
@@ -335,14 +380,11 @@ double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double w
     if (boundaryLayer == 0)
         return capillaryRiseSum;
 
-    // air entry point of the boundary layer
-    const double he_boundary = soilLayers[boundaryLayer].horizonPtr->vanGenuchten.he;       // [kPa]
-
     // layers above the water table: threshold for vertical drainage
     for (int i = 1; i <= boundaryLayer; i++)
     {
         const double dz = waterTableDepth - soilLayers[i].depth;                            // [m]
-        const double psiThreshold = soil::metersTokPa(dz) + he_boundary;                    // [kPa]
+        const double psiThreshold = soil::metersTokPa(dz);                                  // [kPa]
 
         soilLayers[i].critical = soil::getWaterContentFromPsi(psiThreshold, soilLayers[i]);
 
@@ -355,6 +397,7 @@ double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double w
     // layers above the water table: capillary rise, from the boundary layer upwards.
     // Each layer is evaluated with its own suction and conductivity:
     // a layer in equilibrium does NOT stop the rise towards the drier layers above.
+    double unsaturatedRise = 0.0;                                                           // [mm]
     double previousPsi = soilLayers[boundaryLayer].getWaterPotential();                     // [kPa]
 
     for (int i = boundaryLayer; i > 0; i--)
@@ -365,7 +408,7 @@ double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double w
         if (i < boundaryLayer && psi < previousPsi)
             break;
 
-        const double dPsi = soil::kPaToMeters(psi - he_boundary);                           // [m]
+        const double dPsi = soil::kPaToMeters(psi);                                         // [m]
         const double dz = std::max(waterTableDepth - soilLayers[i].depth, EPSILON);         // [m]
 
         double currentPsi = psi;
@@ -373,18 +416,22 @@ double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double w
         // suction greater than the gravity head: upward flux
         if (dPsi > dz)
         {
-            // [mm day-1]
-            const double kPsi = soilLayers[i].getWaterConductivity() * 10.0 * REDUCTION_FACTOR;
-            const double maxFlux = kPsi * ((dPsi / dz) - 1.0);
-
             // [mm]
             const double maxStorage = std::max(0.0, soilLayers[i].critical - soilLayers[i].waterContent);
-            const double capillaryRise = std::min(maxFlux, maxStorage);
+
+            double capillaryRise = 0.0;                                                     // [mm]
+            if (maxStorage > 0.0)
+            {
+                // flux still available: the water already assigned to the layers below is subtracted
+                const double maxFlux = REDUCTION_FACTOR * computeMaxSteadyRise(psi, dz, *(soilLayers[i].horizonPtr));
+                capillaryRise = std::min(maxStorage, std::max(0.0, maxFlux - unsaturatedRise));
+            }
 
             if (capillaryRise > 0.0)
             {
                 soilLayers[i].waterContent += capillaryRise;
                 capillaryRiseSum += capillaryRise;
+                unsaturatedRise += capillaryRise;
 
                 currentPsi = soilLayers[i].getWaterPotential();
             }

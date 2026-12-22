@@ -898,13 +898,6 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         return false;
     }
 
-    if (lastDate < firstDate)
-    {
-        projectError = "Wrong simulation period: no meteo data between "
-                       + firstDate.toString("yyyy-MM-dd") + " and " + lastDate.toString("yyyy-MM-dd");
-        return false;
-    }
-
     // check dates
     QDate NODATE = QDate(1800, 1, 1);
     if (firstSimulationDate.isValid() && firstSimulationDate != NODATE)
@@ -939,6 +932,13 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         {
             lastDate = lastSimulationDate;
         }
+    }
+
+    if (lastDate < firstDate)
+    {
+        projectError = "Wrong simulation period: no meteo data between "
+                       + firstDate.toString("yyyy-MM-dd") + " and " + lastDate.toString("yyyy-MM-dd");
+        return false;
     }
 
     unsigned nrDays = unsigned(firstDate.daysTo(lastDate)) + 1;
