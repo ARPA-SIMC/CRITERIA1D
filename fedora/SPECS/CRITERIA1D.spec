@@ -2,7 +2,7 @@
 %{!?srcarchivename: %global srcarchivename CRITERIA1D-%{version}}
 
 Name:           CRITERIA1D
-Version:        2.1.1
+Version:        2.1.2
 Release:        1%{?dist}
 Summary:        One-dimensional agro-hydrological model
 
@@ -72,6 +72,9 @@ cp -a deploy/appimage/usr/share/CRITERIA1D %{buildroot}/%{_datadir}/
 %{_datadir}/CRITERIA1D/*
 
 %changelog
+* Tue Dec 22 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.2-1
+- Release 2.1.2
+
 * Wed Dec 16 2026 Fausto Tomei <ftomei@arpae.it> - 2.1.1-1
 - Release 2.1.1
 

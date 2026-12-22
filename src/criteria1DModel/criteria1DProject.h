@@ -16,7 +16,7 @@
 
     #include <fstream>
 
-    #define CRITERIA_VERSION "v2.1.1 (2026.12)"
+    #define CRITERIA_VERSION "v2.1.2 (2026.12)"
 
     class Crit1DProject
     {
