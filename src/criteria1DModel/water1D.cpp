@@ -425,6 +425,7 @@ double computeCapillaryRise(std::vector<soil::Crit1DLayer> &soilLayers, double w
                 // flux still available: the water already assigned to the layers below is subtracted
                 const double maxFlux = REDUCTION_FACTOR * computeMaxSteadyRise(psi, dz, *(soilLayers[i].horizonPtr));
                 capillaryRise = std::min(maxStorage, std::max(0.0, maxFlux - unsaturatedRise));
+                //capillaryRise = std::min(maxStorage, std::max(0.0, maxFlux));   // versione senza blocco
             }
 
             if (capillaryRise > 0.0)
