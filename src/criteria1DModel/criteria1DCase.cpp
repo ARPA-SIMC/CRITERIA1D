@@ -24,8 +24,8 @@
     gantolini@arpae.it
 */
 
+#include <cmath>
 #include <QString>
-#include <math.h>
 
 #include "commonConstants.h"
 #include "basicMath.h"
@@ -79,31 +79,34 @@ Crit1DCase::Crit1DCase()
     _lx = 100;                           /*!< [m]   */
     _ly = 100;                           /*!< [m]   */
     _area = _lx * _ly;                   /*!< [m2]  */
+    _drainSpacing = 30;                  /*!< [m] distance between drains/ditches (0: no drains)  */
 
     soilLayers.clear();
     prevWaterContent.clear();
+    prevWaterPotential.clear();
 
     nrMissingPrec = 0;
     computeFactorOfSafety = false;
 }
 
 
-bool Crit1DCase::initializeSoil(std::string &error)
+bool Crit1DCase::initializeSoil(std::string &errorStr)
 {
     soilLayers.clear();
     carbonNitrogenLayers.clear();
 
-    double factor = 1.0;
-    if (unit.isGeometricLayers) factor = _geometricFactor;
+    double growthFactor = 1.0;
+    if (unit.isGeometricLayers)
+        growthFactor = _geometricFactor;
 
-    if (! mySoil.setSoilLayers(_minLayerThickness, factor, soilLayers, error))
+    if (! mySoil.setSoilLayers(_minLayerThickness, growthFactor, soilLayers, errorStr))
         return false;
 
     carbonNitrogenLayers.resize(soilLayers.size());
 
     if (unit.isNumericalInfiltration)
     {
-        if (! initializeNumericalFluxes(error))
+        if (! initializeNumericalFluxes(errorStr))
             return false;
     }
 
@@ -160,7 +163,8 @@ bool Crit1DCase::initializeNumericalFluxes(std::string &errorStr)
 
     // default H/V ratio (it derives from Montue case study)
     float hvConductivityRatio = 4.0;
-    soilFluxes3D::setHydraulicProperties(soilFluxes3D::WRCModel::ModifiedVanGenuchten, soilFluxes3D::meanType_t::Logarithmic, hvConductivityRatio);
+    soilFluxes3D::setHydraulicProperties(soilFluxes3D::WRCModel::ModifiedVanGenuchten,
+                                         soilFluxes3D::meanType_t::Logarithmic, hvConductivityRatio);
     if (unit.useWaterTableData)
     {
         soilFluxes3D::setNumericalParameters(60, 3600, 200, 10, 10, 2);
@@ -266,11 +270,11 @@ bool Crit1DCase::initializeNumericalFluxes(std::string &errorStr)
  * \brief numerical solution of soil water fluxes (soilFluxes3D library)
  * \note units of measurement are MKS
  */
-bool Crit1DCase::computeNumericalFluxes(const Crit3DDate &myDate, std::string &error)
+bool Crit1DCase::computeNumericalFluxes(const Crit3DDate &myDate, std::string &errorStr)
 {
     size_t nrLayers = soilLayers.size();
     size_t lastLayer = nrLayers - 1;
-    error = "";
+    errorStr = "";
 
     // set bottom boundary conditions (water table)
     if (unit.useWaterTableData)
@@ -314,6 +318,7 @@ bool Crit1DCase::computeNumericalFluxes(const Crit3DDate &myDate, std::string &e
         }
     }
 
+    soilFluxes3D::setCurrentDeltaT(3600);
     soilFluxes3D::initializeBalance();
 
     // precipitation
@@ -339,7 +344,7 @@ bool Crit1DCase::computeNumericalFluxes(const Crit3DDate &myDate, std::string &e
             typicalIrrPerHour = 10.0;                   // [mm hour-1]
         }
 
-        const int irrHours = std::max(1, int(output.dailyIrrigation / typicalIrrPerHour));
+        const int irrHours = std::max(1, int(std::ceil(output.dailyIrrigation / typicalIrrPerHour)));
         const int irrDuration = std::min(irrHours, maxDuration);
 
         irrH1 = irrH0 + irrDuration - 1;
@@ -392,20 +397,25 @@ bool Crit1DCase::computeNumericalFluxes(const Crit3DDate &myDate, std::string &e
 
 void Crit1DCase::storeWaterContent()
 {
-    prevWaterContent.clear();
     prevWaterContent.resize(soilLayers.size());
-    for (unsigned int i = 0; i < soilLayers.size(); i++)
+    prevWaterPotential.resize(soilLayers.size());
+
+    for (size_t i = 0; i < soilLayers.size(); i++)
     {
         prevWaterContent[i] = soilLayers[i].waterContent;
+        prevWaterPotential[i] = soilLayers[i].waterPotential;
     }
 }
 
 
 void Crit1DCase::restoreWaterContent()
 {
-    for (unsigned int i = 0; i < soilLayers.size(); i++)
+    const size_t nrStored = std::min(soilLayers.size(), prevWaterContent.size());
+
+    for (size_t i = 0; i < nrStored; i++)
     {
         soilLayers[i].waterContent = prevWaterContent[i];
+        soilLayers[i].waterPotential = prevWaterPotential[i];
     }
 }
 
@@ -414,11 +424,11 @@ void Crit1DCase::restoreWaterContent()
  * \brief compute water fluxes
  * \param dailyWaterInput [mm] sum of precipitation and irrigation
  */
-bool Crit1DCase::computeWaterFluxes(const Crit3DDate &myDate, std::string &error)
+bool Crit1DCase::computeWaterFluxes(const Crit3DDate &myDate, std::string &errorStr)
 {
     if (unit.isNumericalInfiltration)
     {
-        return computeNumericalFluxes(myDate, error);
+        return computeNumericalFluxes(myDate, errorStr);
     }
     else
     {
@@ -441,11 +451,25 @@ bool Crit1DCase::computeWaterFluxes(const Crit3DDate &myDate, std::string &error
         // LATERAL DRAINAGE
         if (unit.isComputeLateralDrainage)
         {
-            output.dailyLateralDrainage = computeLateralDrainage(soilLayers, _lx);
+            output.dailyLateralDrainage = computeLateralDrainage(soilLayers, _drainSpacing, _lx, unit.slope);
         }
         else
         {
             output.dailyLateralDrainage = 0;
+        }
+
+        // WATER POTENTIAL
+        for (unsigned int i = 1; i < soilLayers.size(); i++)
+        {
+            soilLayers[i].waterPotential = soilLayers[i].getWaterPotential();               // [kPa]
+
+            // under watertable
+            if (unit.useWaterTableData && ! isEqual(output.dailyWaterTable, NODATA))
+            {
+                const double waterHead = soilLayers[i].depth - output.dailyWaterTable;      // [m]
+                if (waterHead > 0.)
+                    soilLayers[i].waterPotential = -soil::metersTokPa(waterHead);           // [kPa]
+            }
         }
     }
 
@@ -521,13 +545,11 @@ double Crit1DCase::checkIrrigationDemand(int doy, double currentPrec, double pre
 }
 
 
-// assume meteoPoint data and waterTableParameters loaded
+// assume that meteoPoint data and waterTableParameters are loaded
 bool Crit1DCase::fillWaterTableData()
 {
     if (!unit.useWaterTableData || !waterTableParameters.isLoaded)
-    {
         return false;
-    }
 
     WaterTable myWaterTable;
     myWaterTable.setLatLon(waterTableParameters.lat, waterTableParameters.lon);
@@ -540,18 +562,19 @@ bool Crit1DCase::fillWaterTableData()
     myWaterTable.setParameters(waterTableParameters.nrDaysPeriod, waterTableParameters.alpha,
                                waterTableParameters.h0, waterTableParameters.avgDailyCWB);
 
-    for (int i = 0; i < meteoPoint.obsDataD.size(); i++)
+    for (size_t i = 0; i < meteoPoint.obsDataD.size(); i++)
     {
         QDate currentDate = getQDate(meteoPoint.obsDataD[i].date);
-        if (! myWaterTable.setMeteoData(currentDate, meteoPoint.obsDataD[i].tMin, meteoPoint.obsDataD[i].tMax, meteoPoint.obsDataD[i].prec))
+        if (! myWaterTable.setMeteoData(currentDate, meteoPoint.obsDataD[i].tMin, meteoPoint.obsDataD[i].tMax,
+                                       meteoPoint.obsDataD[i].prec))
             return false;
 
         if (meteoPoint.obsDataD[i].waterTable == NODATA)
         {
-            double waterTableDepth = myWaterTable.getWaterTableDaily(currentDate);      // [cm]
+            const double waterTableDepth = myWaterTable.getWaterTableDaily(currentDate);    // [cm]
             if (waterTableDepth != NODATA)
             {
-                meteoPoint.obsDataD[i].waterTable = waterTableDepth * 0.01;             // [m]
+                meteoPoint.obsDataD[i].waterTable = waterTableDepth * 0.01;                 // [m]
             }
         }
     }
@@ -564,7 +587,7 @@ bool Crit1DCase::fillWaterTableData()
  * \brief run model (daily cycle)
  * \param myDate
  */
-bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
+bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &errorStr)
 {
     output.initialize();
     double previousWC = getTotalWaterContent();
@@ -574,7 +597,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
     // check daily meteo data
     if (! meteoPoint.existDailyData(myDate))
     {
-        error = "Missing weather data: " + myDate.toISOString();
+        errorStr = "Missing weather data: " + myDate.toISOString();
         return false;
     }
 
@@ -584,7 +607,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
 
     if (isEqual(tmin, NODATA) || isEqual(tmax, NODATA))
     {
-        error = "Missing temperature data: " + myDate.toISOString();
+        errorStr = "Missing temperature data: " + myDate.toISOString();
         return false;
     }
     if (isEqual(prec, NODATA))
@@ -593,7 +616,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
         nrMissingPrec++;
         if ((double(nrMissingPrec) / meteoPoint.obsDataD.size()) > 0.02)
         {
-            error = "Too many precipitation data are missing (> 2%)";
+            errorStr = "Too many precipitation data are missing (> 2%)";
             return false;
         }
     }
@@ -629,7 +652,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
     }
 
     // update LAI and root depth
-    if (! crop.dailyUpdate(myDate, meteoPoint.latitude, soilLayers, tmin, tmax, output.dailyWaterTable, error))
+    if (! crop.dailyUpdate(myDate, meteoPoint.latitude, soilLayers, tmin, tmax, output.dailyWaterTable, errorStr))
         return false;
 
     // Maximum evaporation and transpiration
@@ -639,7 +662,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
 
     // Water fluxes (first computation)
     storeWaterContent();
-    if (! computeWaterFluxes(myDate, error))
+    if (! computeWaterFluxes(myDate, errorStr))
         return false;
 
     // Irrigation
@@ -655,7 +678,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
         else
             output.dailyIrrigation = assignOptimalIrrigation(soilLayers, unsigned(crop.roots.lastRootLayer), irrigation);
 
-        if (! computeWaterFluxes(myDate, error)) return false;
+        if (! computeWaterFluxes(myDate, errorStr)) return false;
     }
 
     // compute slope stability
@@ -740,7 +763,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
     output.dailyBalance = currentWC - (previousWC + output.dailyPrec + output.dailyIrrigation + output.dailyCapillaryRise
                                 - output.dailyTranspiration - output.dailyEvaporation - output.dailySurfaceRunoff
                                 - output.dailyLateralDrainage - output.dailyDrainage);
-    if (fabs(output.dailyBalance) < EPSILON)
+    if (std::fabs(output.dailyBalance) < EPSILON)
         output.dailyBalance = 0.;
 
     // output variables
@@ -760,7 +783,7 @@ bool Crit1DCase::computeDailyModel(const Crit3DDate &myDate, std::string &error)
  * \brief getTotalWaterContent
  * \return sum of water content on the profile [mm]
  */
-double Crit1DCase::getTotalWaterContent()
+double Crit1DCase::getTotalWaterContent() const
 {
     double sumWC = 0;
     for (unsigned int i=0; i < soilLayers.size(); i++)
@@ -777,7 +800,7 @@ double Crit1DCase::getTotalWaterContent()
  * \param computationDepth = computation soil depth  [cm]
  * \return volumetric water content (soil moisture) at specific depth [m3 m-3]
  */
-double Crit1DCase::getVolumetricWaterContent(double computationDepth)
+double Crit1DCase::getVolumetricWaterContent(double computationDepth) const
 {
     computationDepth /= 100.;        // [cm] --> [m]
 
@@ -804,7 +827,7 @@ double Crit1DCase::getVolumetricWaterContent(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return degree of saturation at specific depth [-]
  */
-double Crit1DCase::getDegreeOfSaturation(double computationDepth)
+double Crit1DCase::getDegreeOfSaturation(double computationDepth) const
 {
     computationDepth /= 100;        // [cm] --> [m]
     if (computationDepth <= 0 || computationDepth > mySoil.totalDepth)
@@ -835,7 +858,7 @@ double Crit1DCase::getDegreeOfSaturation(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return soil water index [-] averaged from zero to specific depth
  */
-double Crit1DCase::getSoilWaterIndex(double computationDepth)
+double Crit1DCase::getSoilWaterIndex(double computationDepth) const
 {
     computationDepth /= 100;            // [cm] --> [m]
     if (computationDepth <= 0 || mySoil.totalDepth < (computationDepth * 0.25))
@@ -879,7 +902,7 @@ double Crit1DCase::getSoilWaterIndex(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return water potential at specific depth [kPa]
  */
-double Crit1DCase::getWaterPotential(double computationDepth)
+double Crit1DCase::getWaterPotential(double computationDepth) const
 {
     computationDepth /= 100;        // [cm] --> [m]
 
@@ -916,7 +939,7 @@ double Crit1DCase::getWaterPotential(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return slope Factor of Safety FoS [-]
  */
-double Crit1DCase::getSlopeStability(double computationDepth)
+double Crit1DCase::getSlopeStability(double computationDepth) const
 {
     computationDepth /= 100;        // [cm] --> [m]
 
@@ -943,7 +966,7 @@ double Crit1DCase::getSlopeStability(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return sum of soil water deficit (mm) from zero to computationDepth
  */
-double Crit1DCase::getWaterDeficitSum(double computationDepth)
+double Crit1DCase::getWaterDeficitSum(double computationDepth) const
 {
     if (computationDepth <= 0)
         return NODATA;
@@ -980,7 +1003,7 @@ double Crit1DCase::getWaterDeficitSum(double computationDepth)
  * \param computationDepth = computation soil depth [cm]
  * \return sum of available water capacity (FC-WP) from zero to computationDepth (mm)
  */
-double Crit1DCase::getWaterCapacitySum(double computationDepth)
+double Crit1DCase::getWaterCapacitySum(double computationDepth) const
 {
     if (computationDepth <= 0)
         return NODATA;
@@ -1016,7 +1039,7 @@ double Crit1DCase::getWaterCapacitySum(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return sum of available water from zero to computationDepth (mm)
  */
-double Crit1DCase::getAvailableWaterSum(double computationDepth)
+double Crit1DCase::getAvailableWaterSum(double computationDepth) const
 {
     if (computationDepth <= 0)
         return NODATA;
@@ -1052,7 +1075,7 @@ double Crit1DCase::getAvailableWaterSum(double computationDepth)
  * \param computationDepth = computation soil depth  [cm]
  * \return fraction of available water [-] from zero to computationDepth
  */
-double Crit1DCase::getAvailableWaterFraction(double computationDepth)
+double Crit1DCase::getAvailableWaterFraction(double computationDepth) const
 {
     computationDepth /= 100;                // [cm] --> [m]
 

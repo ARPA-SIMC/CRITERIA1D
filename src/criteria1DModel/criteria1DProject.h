@@ -15,6 +15,7 @@
     #endif
 
     #include <fstream>
+    #include <QSet>
 
     #define CRITERIA_VERSION "v2.1.2 (2026.12)"
 
@@ -85,6 +86,7 @@
         QString projectName;
         QString configFileName;
         bool _addDateTimeLogFile;
+        QSet<QString> _soilWarnings;                    // warnings already written on log
 
         // save/restart
         bool _isSaveState;

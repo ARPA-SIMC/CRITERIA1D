@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QSettings>
 #include <QUuid>
+#include <QSqlRecord>
 
 
 Crit1DProject::Crit1DProject()
@@ -57,6 +58,7 @@ void Crit1DProject::initialize()
     projectError = "";
 
     compUnitList.clear();
+    _soilWarnings.clear();
 
     _isXmlMeteoGrid = false;
     _isSaveState = false;
@@ -273,9 +275,9 @@ bool Crit1DProject::readSettings()
         if (_isShortTermForecast || _isEnsembleForecast)
         {
             _daysOfForecast = projectSettings->value("daysOfForecast", 0).toInt();
-            if (_daysOfForecast == 0)
+            if (_daysOfForecast <= 0)
             {
-                projectError = "Missing daysOfForecast";
+                projectError = "Missing or invalid daysOfForecast";
                 return false;
             }
         }
@@ -559,7 +561,12 @@ bool Crit1DProject::setSoil(const QString &soilCode, QString &errorStr)
     if (! loadSoil(dbSoil, soilCode, myCase.mySoil, texturalClassList, geotechnicsClassList, myCase.fittingOptions, errorStr))
         return false;
 
-    // ignore non-fatal warnings returned by loadSoil()
+    // write non-fatal warnings returned by loadSoil() on log (only once)
+    if (! errorStr.isEmpty() && ! _soilWarnings.contains(errorStr))
+    {
+        logger.writeInfo("WARNING: " + errorStr);
+        _soilWarnings.insert(errorStr);
+    }
     errorStr.clear();
 
     // check soil depth (if fixed depth is required)
@@ -965,7 +972,7 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
     myCase.meteoPoint.id = idMeteo.toStdString();
 
     // read observed data
-    int maxNrDays = NODATA; // all data
+    int maxNrDays = NODATA;     // read all data
     if (! readDailyDataCriteria1D(query, myCase.meteoPoint, maxNrDays, projectError))
         return false;
 
@@ -982,7 +989,7 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         myCase.fillWaterTableData();
     }
 
-    // Add Short-Term forecast
+    // Add Short-Term FORECAST
     if (_isShortTermForecast && ! idForecast.isEmpty())
     {
         queryString = "SELECT * FROM point_properties WHERE id_meteo='" + idForecast + "'";
@@ -1016,6 +1023,7 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
                 projectError = "dbForecast error: " + query.lastError().text();
             else
                 projectError = "Missing forecast table:" + tableNameForecast;
+
             return false;
         }
 
@@ -1043,9 +1051,10 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
             return false;
         }
 
-        if (projectError != "")
+        if (! projectError.isEmpty())
         {
-            this->logger.writeInfo(projectError);
+            logger.writeInfo(projectError);
+            projectError.clear();
         }
 
         // fill temperature (only forecast)
@@ -1053,19 +1062,29 @@ bool Crit1DProject::setMeteoSqlite(const QString &idMeteo, const QString &idFore
         float previousTmin = NODATA;
         float previousTmax = NODATA;
         long lastIndex = long(firstDate.daysTo(lastDate));
-        for (unsigned long i = unsigned(lastIndex); i < unsigned(myCase.meteoPoint.obsDataD.size()); i++)
+        unsigned long startIdx = (lastIndex > 0) ? unsigned(lastIndex - 1) : 0;
+        for (unsigned long i = startIdx; i < unsigned(myCase.meteoPoint.obsDataD.size()); i++)
         {
             // tmin
-            if (int(myCase.meteoPoint.obsDataD[i].tMin) != int(NODATA))
+            if (! isEqual(myCase.meteoPoint.obsDataD[i].tMin, NODATA))
                 previousTmin = myCase.meteoPoint.obsDataD[i].tMin;
-            else if (int(previousTmin) != int(NODATA))
+            else if (! isEqual(previousTmin, NODATA))
                 myCase.meteoPoint.obsDataD[i].tMin = previousTmin;
 
             // tmax
-            if (int(myCase.meteoPoint.obsDataD[i].tMax) != int(NODATA))
+            if (! isEqual(myCase.meteoPoint.obsDataD[i].tMax, NODATA))
                 previousTmax = myCase.meteoPoint.obsDataD[i].tMax;
-            else if (int(previousTmax) != int(NODATA))
+            else if (! isEqual(previousTmax, NODATA))
                 myCase.meteoPoint.obsDataD[i].tMax = previousTmax;
+
+            // tavg
+            if (isEqual(myCase.meteoPoint.obsDataD[i].tAvg, NODATA)
+                && ! isEqual(myCase.meteoPoint.obsDataD[i].tMin, NODATA)
+                && ! isEqual(myCase.meteoPoint.obsDataD[i].tMax, NODATA))
+            {
+                myCase.meteoPoint.obsDataD[i].tAvg = (myCase.meteoPoint.obsDataD[i].tMin
+                                            + myCase.meteoPoint.obsDataD[i].tMax) * 0.5f;
+            }
         }
     }
 
@@ -1166,7 +1185,15 @@ bool Crit1DProject::computeCase(unsigned int memberNr)
                                                 myCase.unit.idCropClass, projectError);
 
         if (isEqual(irriRatio, NODATA))
-            return false;
+        {
+            // class exists but irri_ratio is wrong
+            if (projectError.startsWith("Wrong irri_ratio"))
+                return false;
+
+            // crop_class entry is missing, use crop ID: default to 1
+            irriRatio = 1.0f;
+            projectError.clear();
+        }
 
         if (irriRatio < EPSILON)
         {
@@ -1298,8 +1325,8 @@ int Crit1DProject::computeAllUnits()
     {
         infoStep = int(compUnitList.size() / 20);
     }
-    logger.writeInfo("COMPUTE...");
 
+    logger.writeInfo("COMPUTE...");
 
     for (unsigned int i = 0; i < compUnitList.size(); i++)
     {
@@ -1317,6 +1344,7 @@ int Crit1DProject::computeAllUnits()
             {
                 // if the crop class is missing, idCropClass corresponds to ID_CROP
                 compUnitList[i].idCrop = compUnitList[i].idCropClass;
+                projectError.clear();
             }
 
             // check irri ratio
@@ -1324,7 +1352,20 @@ int Crit1DProject::computeAllUnits()
                                                     compUnitList[i].idCropClass, projectError);
             if (isEqual(irriRatio, NODATA))
             {
-                irriRatio = 1;
+                // class exists but irri_ratio is wrong (irri_ratio is used only by statistics and forecast)
+                const bool isIrriRatioUsed = (_isYearlyStatistics || _isMonthlyStatistics
+                                              || _isSeasonalForecast || _isEnsembleForecast);
+                if (isIrriRatioUsed && projectError.startsWith("Wrong irri_ratio"))
+                {
+                    projectError = "Computational Unit: " + compUnitList[i].idCase + " - " + projectError;
+                    logger.writeError(projectError);
+                    isErrorCrop = true;
+                    continue;
+                }
+
+                // crop_class entry is missing, use crop ID: default to 1
+                irriRatio = 1.f;
+                projectError.clear();
             }
 
             // check soil
@@ -1532,7 +1573,9 @@ bool Crit1DProject::computeEnsembleForecast(unsigned int unitIndex, float irriRa
         return false;
     }
 
+    // ensemble members are numbered from 1 to nrMembers
     _nrComputationYears = forecastMeteoGrid->gridStructure().nrMembers();
+
     if (_nrComputationYears < 1)
     {
         projectError = "Missing ensemble members.";
@@ -1543,7 +1586,7 @@ bool Crit1DProject::computeEnsembleForecast(unsigned int unitIndex, float irriRa
     _irriSeries.assign(unsigned(_nrComputationYears), NODATA);
     _precSeries.assign(unsigned(_nrComputationYears), NODATA);
 
-    // members start from 1 (zero is for deterministic run)
+    // memberNr = 0 is used only for deterministic runs (it does not exist in the ensemble db)
     for (unsigned int memberNr = 1; memberNr <= unsigned(_nrComputationYears); memberNr++)
     {
         if (! computeUnit(unitIndex, memberNr))
@@ -1629,7 +1672,7 @@ bool Crit1DProject::setPercentileOutputCsv()
     QString outputCsvPath = getFilePath(outputCsvFileName);
     if (! QDir(outputCsvPath).exists())
     {
-        if (! QDir().mkdir(outputCsvPath))
+        if (! QDir().mkpath(outputCsvPath))
         {
             logger.writeError("Error creating directory: " + outputCsvPath);
             return false;
@@ -1715,7 +1758,7 @@ bool Crit1DProject::createDbState(bool isOverWrite, QString &myError)
     // IF NOT EXISTS: safe for new files and also repairs incomplete existing ones
     const QStringList statements = {
         "CREATE TABLE IF NOT EXISTS variables ("
-        " ID_CASE TEXT PRIMARY KEY, DEGREE_DAYS REAL, DAYS_SINCE_IRR INTEGER )",
+        " ID_CASE TEXT PRIMARY KEY, DEGREE_DAYS REAL, DAYS_SINCE_IRR INTEGER, LAI_START_SENESCENCE REAL )",
         "CREATE TABLE IF NOT EXISTS waterContent ("
         " ID_CASE TEXT, NR_LAYER INTEGER, WC REAL,"
         " PRIMARY KEY (ID_CASE, NR_LAYER) )"
@@ -1783,6 +1826,7 @@ bool Crit1DProject::restoreState(const QString &dbStateName, QString &errorStr)
                 return false;
             }
             myCase.crop.degreeDays = degreeDays;
+
             if (! getValue(qry.value("DAYS_SINCE_IRR"), &daySinceIrr))
             {
                 myCase.crop.daysSinceIrrigation = NODATA;
@@ -1790,6 +1834,13 @@ bool Crit1DProject::restoreState(const QString &dbStateName, QString &errorStr)
             else
             {
                 myCase.crop.daysSinceIrrigation = daySinceIrr;
+            }
+
+            // optional (missing in old db)
+            double laiStart;
+            if (qry.record().contains("LAI_START_SENESCENCE") && getValue(qry.value("LAI_START_SENESCENCE"), &laiStart))
+            {
+                myCase.crop.LAIstartSenescence = laiStart;
             }
         }
         else
@@ -1851,18 +1902,19 @@ bool Crit1DProject::restoreState(const QString &dbStateName, QString &errorStr)
 }
 
 
-bool Crit1DProject::saveState(QString &myError)
+bool Crit1DProject::saveState(QString &errorStr)
 {
     QString queryString;
     QSqlQuery qry(dbState);
 
-    queryString = "INSERT OR REPLACE INTO variables ( ID_CASE, DEGREE_DAYS, DAYS_SINCE_IRR ) VALUES ";
+    queryString = "INSERT OR REPLACE INTO variables ( ID_CASE, DEGREE_DAYS, DAYS_SINCE_IRR, LAI_START_SENESCENCE ) VALUES ";
     queryString += "('" + myCase.unit.idCase + "'"
-                + "," + QString::number(myCase.crop.degreeDays)
-                + "," + QString::number(myCase.crop.daysSinceIrrigation) + ")";
+                + "," + QString::number(myCase.crop.degreeDays, 'g', 9)
+                + "," + QString::number(myCase.crop.daysSinceIrrigation)
+                + "," + QString::number(myCase.crop.LAIstartSenescence, 'g', 9) + ")";
     if( !qry.exec(queryString) )
     {
-        myError = "Error in saving variables state:\n" + qry.lastError().text();
+        errorStr = "Error in saving variables state:\n" + qry.lastError().text();
         return false;
     }
     qry.clear();
@@ -1871,14 +1923,14 @@ bool Crit1DProject::saveState(QString &myError)
     for (unsigned int i = 0; i<myCase.soilLayers.size(); i++)
     {
         queryString += "('" + myCase.unit.idCase + "'," + QString::number(i) + ","
-                    + QString::number(myCase.soilLayers[i].waterContent) + ")";
+                    + QString::number(myCase.soilLayers[i].waterContent, 'g', 9) + ")";
         if (i < (myCase.soilLayers.size()-1))
             queryString += ",";
     }
 
     if( !qry.exec(queryString))
     {
-        myError = "Error in saving waterContent state:\n" + qry.lastError().text();
+        errorStr = "Error in saving waterContent state:\n" + qry.lastError().text();
         return false;
     }
 
@@ -1889,14 +1941,14 @@ bool Crit1DProject::saveState(QString &myError)
 
 bool Crit1DProject::createOutputTable(QString &myError)
 {
-    QString queryString = "DROP TABLE '" + myCase.unit.idCase + "'";
+    QString queryString = "DROP TABLE IF EXISTS '" + myCase.unit.idCase + "'";
     QSqlQuery myQuery = this->dbOutput.exec(queryString);
 
     if (isClimateOutput)
     {
         queryString = "CREATE TABLE '" + myCase.unit.idCase + "'"
                       + " ( DATE TEXT, AVAILABLE_WATER REAL,"
-                      + " TRANSP_MAX, TRANSP REAL";
+                      + " TRANSP_MAX REAL, TRANSP REAL";
     }
     else
     {
@@ -2333,7 +2385,7 @@ int Crit1DProject::openAllDatabase(bool isDeleteOutput)
 
         QString outputDbPath = getFilePath(dbOutputName);
         if (! QDir(outputDbPath).exists())
-            QDir().mkdir(outputDbPath);
+            QDir().mkpath(outputDbPath);
 
         dbOutput = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
         dbOutput.setDatabaseName(dbOutputName);

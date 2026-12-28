@@ -1,7 +1,11 @@
+#include <algorithm>
+#include <cmath>
+
 #include "tabCarbonNitrogen.h"
 #include "commonConstants.h"
 #include "formInfo.h"
 #include "criteria1DProject.h"
+#include "utilities.h"
 
 
 TabCarbonNitrogen::TabCarbonNitrogen()
@@ -24,46 +28,40 @@ TabCarbonNitrogen::TabCarbonNitrogen()
     double lastDouble = last.toSecsSinceEpoch();
     graphic->xAxis->setRange(firstDouble, lastDouble);
     graphic->xAxis->setVisible(true);
+    graphic->xAxis2->setVisible(false);
 
     // y axis (depth)
-    //graphic->yAxis->setLabelFont(QFont("Noto Sans", 8, QFont::Bold));
     graphic->yAxis->setLabel("Depth [m]");
     graphic->yAxis->setRangeReversed(true);
 
-    // set up the QCPColorMap:
-    colorMap = new QCPColorMap(graphic->xAxis2, graphic->yAxis);
+    // set up the QCPColorMap aligned with the main time axis
+    colorMap = new QCPColorMap(graphic->xAxis, graphic->yAxis);
     nx = 365;
     ny = 20;
-    colorMap->data()->setSize(nx, ny); // we want the color map to have nx * ny data points
-    colorMap->data()->setRange(QCPRange(0, 364), QCPRange(2, 0)); // and span the coordinate range in both key (x) and value (y) dimensions
+    colorMap->data()->setSize(nx, ny);
+    colorMap->data()->setRange(QCPRange(firstDouble, lastDouble), QCPRange(2.0, 0.0));
 
     // add a color scale:
     colorScale = new QCPColorScale(graphic);
-    colorScale->setDataRange(QCPRange(0,1));
-    graphic->plotLayout()->addElement(0, 1, colorScale); // add it to the right of the main axis rect
-    colorScale->setType(QCPAxis::atRight); // scale shall be vertical bar with tick/axis labels right (actually atRight is already the default)
-    colorMap->setColorScale(colorScale); // associate the color map with the color scale
+    colorScale->setDataRange(QCPRange(0, 1));
+    graphic->plotLayout()->addElement(0, 1, colorScale);
+    colorScale->setType(QCPAxis::atRight);
+    colorMap->setColorScale(colorScale);
 
-    // set the color gradient of the color map to one of the presets:
-    //colorMap->setGradient(QCPColorGradient::gpPolar);
-    // create a QCPColorGradient instance and added own colors to the gradient
+    // configure color gradient once
     gradient.clearColorStops();
-    gradient.setColorStopAt(0, QColor(128, 0, 128));
+    gradient.setColorStopAt(0.0, QColor(128, 0, 128));
     gradient.setColorStopAt(0.25, QColor(255, 0, 0));
     gradient.setColorStopAt(0.5, QColor(255, 255, 0));
     gradient.setColorStopAt(0.75, QColor(64, 196, 64));
-    gradient.setColorStopAt(1, QColor(0, 0, 255));
+    gradient.setColorStopAt(1.0, QColor(0, 0, 255));
     colorMap->setGradient(gradient);
 
-    // rescale the data dimension (color) such that all data points lie in the span visualized by the color gradient:
-    colorMap->rescaleDataRange();
-
-    // make sure the axis rect and color scale synchronize their bottom and top margins (so they line up):
+    // make sure the axis rect and color scale synchronize their bottom and top margins
     QCPMarginGroup *marginGroup = new QCPMarginGroup(graphic);
-    graphic->axisRect()->setMarginGroup(QCP::msBottom|QCP::msTop, marginGroup);
-    colorScale->setMarginGroup(QCP::msBottom|QCP::msTop, marginGroup);
+    graphic->axisRect()->setMarginGroup(QCP::msBottom | QCP::msTop, marginGroup);
+    colorScale->setMarginGroup(QCP::msBottom | QCP::msTop, marginGroup);
 
-    // rescale the key (x) and value (y) axes so the whole color map is visible:
     graphic->rescaleAxes();
 
     plotLayout->addWidget(graphic);
@@ -75,7 +73,7 @@ TabCarbonNitrogen::TabCarbonNitrogen()
 void TabCarbonNitrogen::computeCarbonNitrogen(Crit1DProject &myProject, carbonNitrogenVariable currentVariable,
                                               int firstYear, int lastYear)
 {
-    switch(currentVariable)
+    switch (currentVariable)
     {
     case NO3:
         title = "Nitrogen in form of Nitrates [g m-2]";
@@ -95,20 +93,28 @@ void TabCarbonNitrogen::computeCarbonNitrogen(Crit1DProject &myProject, carbonNi
     case C_LITTER:
         title = "Carbon in litter [g m-2]";
         break;
+    default:
+        title = "Carbon / Nitrogen [g m-2]";
+        break;
     }
 
-    unsigned int nrLayers = unsigned(myProject.myCase.soilLayers.size());
-    double totalSoilDepth = 0;
-    if (nrLayers > 0)
+    const unsigned int nrLayers = unsigned(myProject.myCase.soilLayers.size());
+    if (nrLayers < 2)
     {
-        totalSoilDepth = myProject.myCase.soilLayers[nrLayers-1].depth
-                        + myProject.myCase.soilLayers[nrLayers-1].thickness / 2;
+        QMessageBox::warning(nullptr, "Warning", "Insufficient soil layers for Carbon/Nitrogen plot.");
+        return;
     }
 
-    int currentDoy = 1;
-    int prevYear = firstYear - 1;
+    if (firstYear > lastYear)
+        std::swap(firstYear, lastYear);
 
-    Crit3DDate firstDate = Crit3DDate(1, 1, prevYear);
+    const double totalSoilDepth = myProject.myCase.soilLayers[nrLayers - 1].depth
+                                  + myProject.myCase.soilLayers[nrLayers - 1].thickness * 0.5;
+
+    const int currentDoy = 1;
+    const int prevYear = firstYear - 1;
+
+    const Crit3DDate firstDate(1, 1, prevYear);
     Crit3DDate lastDate;
     if (lastYear != myProject.lastSimulationDate.year())
     {
@@ -127,92 +133,112 @@ void TabCarbonNitrogen::computeCarbonNitrogen(Crit1DProject &myProject, carbonNi
 
     myProject.myCarbonNitrogenProfile.N_InitializeVariables(myProject.myCase);
 
-    // update axes and colorMap size
-    QDateTime first(QDate(firstYear, 1, 1), QTime(0, 0, 0));
-    QDateTime last(QDate(lastDate.year, lastDate.month, lastDate.day), QTime(23, 0, 0));
-    double firstDouble = first.toSecsSinceEpoch();
-    double lastDouble = last.toSecsSinceEpoch();
+    // update axes and colorMap size for display interval [firstYear, lastYear]
+    const QDate displayFirstDate(firstYear, 1, 1);
+    const QDate displayLastDate(lastDate.year, lastDate.month, lastDate.day);
+    if (displayLastDate < displayFirstDate)
+        return;
+
+    const QDateTime first(displayFirstDate, QTime(0, 0, 0));
+    const QDateTime last(displayLastDate, QTime(23, 0, 0));
+    const double firstDouble = first.toSecsSinceEpoch();
+    const double lastDouble = last.toSecsSinceEpoch();
     graphic->xAxis->setRange(firstDouble, lastDouble);
 
-    nx = first.date().daysTo(last.date())+1;
-    ny = (nrLayers-1);
+    nx = int(displayFirstDate.daysTo(displayLastDate)) + 1;
+    ny = int(nrLayers - 1);
 
+    colorMap->data()->clear();
     colorMap->data()->setSize(nx, ny);
-    colorMap->data()->setRange(QCPRange(0, nx), QCPRange(totalSoilDepth,0));
+    colorMap->data()->setRange(QCPRange(firstDouble, lastDouble), QCPRange(totalSoilDepth, 0.0));
 
     std::string errorString;
-    double value = 0.0;
     double maxValue = 0.0;
+    bool hasValidValue = false;
 
     FormInfo formInfo;
-    int nrYears = lastYear - firstYear + 2;
-    int step = formInfo.start("Compute model...", nrYears*365);
+    const int totalDays = std::max(1, int(getQDate(firstDate).daysTo(displayLastDate)) + 1);
+    const int step = std::max(1, formInfo.start("Compute model...", totalDays));
     int cont = 0;
-    int doy = 0;
+
     for (Crit3DDate myDate = firstDate; myDate <= lastDate; ++myDate)
     {
         if (! myProject.myCase.computeDailyModel(myDate, errorString))
         {
+            formInfo.close();
             QMessageBox::critical(nullptr, "Error!", QString::fromStdString(errorString));
             return;
         }
 
         myProject.myCarbonNitrogenProfile.N_main(myProject.myCase.output.dailyPrec, myProject.myCase, myDate);
 
-        if ((cont % step) == 0) formInfo.setValue(cont);
+        if ((cont % step) == 0)
+            formInfo.setValue(cont);
 
-        // display only the interval [firstYear, lastYear]
         if (myDate.year >= firstYear)
         {
-            doy++; // if display 1 year this is the day Of year, otherwise count all days in that period
-            for (unsigned int l = 1; l < nrLayers; l++)
-            {
-                switch(currentVariable)
-                {
-                case NO3:
-                    value = myProject.myCase.carbonNitrogenLayers[l].N_NO3;
-                    break;
-                case NH4:
-                    value = myProject.myCase.carbonNitrogenLayers[l].N_NH4;
-                    break;
-                case N_HUMUS:
-                    value = myProject.myCase.carbonNitrogenLayers[l].N_humus;
-                    break;
-                case N_LITTER:
-                    value = myProject.myCase.carbonNitrogenLayers[l].N_litter;
-                    break;
-                case C_HUMUS:
-                    value = myProject.myCase.carbonNitrogenLayers[l].C_humus;
-                    break;
-                case C_LITTER:
-                    value = myProject.myCase.carbonNitrogenLayers[l].C_litter;
-                    break;
-                default:
-                    value = NODATA;
-                }
+            const QDate currentQDate = getQDate(myDate);
+            const int dayIdx = int(displayFirstDate.daysTo(currentQDate));
 
-                maxValue = std::max(value, maxValue);
-                colorMap->data()->setCell(doy-1, l-1, value);
+            if (dayIdx >= 0 && dayIdx < nx)
+            {
+                for (unsigned int l = 1; l < nrLayers; l++)
+                {
+                    double value = NODATA;
+                    switch (currentVariable)
+                    {
+                    case NO3:
+                        value = myProject.myCase.carbonNitrogenLayers[l].N_NO3;
+                        break;
+                    case NH4:
+                        value = myProject.myCase.carbonNitrogenLayers[l].N_NH4;
+                        break;
+                    case N_HUMUS:
+                        value = myProject.myCase.carbonNitrogenLayers[l].N_humus;
+                        break;
+                    case N_LITTER:
+                        value = myProject.myCase.carbonNitrogenLayers[l].N_litter;
+                        break;
+                    case C_HUMUS:
+                        value = myProject.myCase.carbonNitrogenLayers[l].C_humus;
+                        break;
+                    case C_LITTER:
+                        value = myProject.myCase.carbonNitrogenLayers[l].C_litter;
+                        break;
+                    default:
+                        value = NODATA;
+                        break;
+                    }
+
+                    const bool isValid = std::isfinite(value) && ! isEqual(value, NODATA);
+                    const double cellValue = isValid ? value : std::numeric_limits<double>::quiet_NaN();
+                    colorMap->data()->setCell(dayIdx, int(l - 1), cellValue);
+
+                    if (isValid)
+                    {
+                        maxValue = hasValidValue ? std::max(maxValue, value) : value;
+                        hasValidValue = true;
+                    }
+                }
             }
         }
         cont++;
     }
     formInfo.close();
 
-    colorScale->setDataRange(QCPRange(0, maxValue));
+    const double upperRange = (hasValidValue && maxValue > 0.0) ? maxValue : 1.0;
+    colorScale->setDataRange(QCPRange(0.0, upperRange));
+    colorMap->setDataRange(QCPRange(0.0, upperRange));
 
-    gradient.clearColorStops();
-    gradient.setColorStopAt(0, QColor(128, 0, 128));
-    gradient.setColorStopAt(0.25, QColor(255, 0, 0));
-    gradient.setColorStopAt(0.5, QColor(255, 255, 0));
-    gradient.setColorStopAt(0.75, QColor(64, 196, 64));
-    gradient.setColorStopAt(1, QColor(0, 0, 255));
-    colorMap->setGradient(gradient);
-    colorMap->setColorScale(colorScale);
-
-    graphic->rescaleAxes();
+    graphic->xAxis->setRange(firstDouble, lastDouble);
+    graphic->yAxis->setRange(totalSoilDepth, 0.0);
 
     colorScale->axis()->setLabel(title);
-    //colorScale->axis()->setLabelFont(QFont("Noto Sans", 8, QFont::Bold));
+
+    if (auto *titleElem = qobject_cast<QCPTextElement *>(graphic->plotLayout()->element(0, 0)))
+    {
+        titleElem->setText(title);
+    }
+
     graphic->replot();
 }

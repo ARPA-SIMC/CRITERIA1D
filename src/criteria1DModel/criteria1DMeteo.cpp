@@ -13,6 +13,20 @@
 #include "meteo.h"
 
 
+
+namespace {
+constexpr int MAX_MISSING_TOT_DAYS = 30;
+constexpr int MAX_MISSING_CONSECUTIVE_DAYS_T = 1;
+constexpr int MAX_MISSING_CONSECUTIVE_DAYS_PREC = 7;
+
+constexpr float TMIN_MIN = -60.0f;
+constexpr float TMIN_MAX = 50.0f;
+constexpr float TMAX_MIN = -50.0f;
+constexpr float TMAX_MAX = 60.0f;
+constexpr float PREC_MIN = 0.0f;
+}
+
+
 bool openDbMeteo(const QString &dbName, QSqlDatabase &dbMeteo, QString &errorStr)
 {
     dbMeteo = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
@@ -95,7 +109,7 @@ bool updateLatFromIdMeteo(const QSqlDatabase &dbMeteo, const QString &idMeteo, c
 
     QSqlQuery qry(dbMeteo);
     qry.prepare( "UPDATE point_properties SET "
-                 "latitude = :latitude WHERE id_meteo = :id_meteo");
+                "latitude = :latitude WHERE id_meteo = :id_meteo");
 
     qry.bindValue(":latitude", lat);
 
@@ -171,19 +185,13 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
 {
     errorStr = "";
 
-    QString TMIN_MIN = "-50.0";
-    QString TMIN_MAX = "40.0";
-
-    QString TMAX_MIN = "-40.0";
-    QString TMAX_MAX = "50.0";
-
-    QString PREC_MIN = "0.0";
-
     // count valid temp and prec
-    QString queryString = "SELECT COUNT(date) FROM '" + table +"'" + " WHERE strftime('%Y',date) = '" + year+"'";
-    queryString = queryString + " AND tmin NOT LIKE '' AND tmax NOT LIKE '' AND prec NOT LIKE ''";
-    queryString = queryString + " AND CAST(tmin AS float) >=" + TMIN_MIN + " AND CAST(tmin AS float) <=" + TMIN_MAX;
-    queryString = queryString + " AND CAST(tmax AS float) >= " + TMAX_MIN + " AND CAST(tmax AS float) <= " + TMAX_MAX + " AND CAST(prec AS float) >= " + PREC_MIN;
+    QString queryString = "SELECT COUNT(date) FROM '" + table + "' WHERE strftime('%Y',date) = '" + year + "'";
+    queryString += " AND tmin NOT LIKE '' AND tmax NOT LIKE '' AND prec NOT LIKE ''";
+    queryString += QString(" AND CAST(tmin AS float) >= %1 AND CAST(tmin AS float) <= %2")
+                       .arg(TMIN_MIN, 0, 'f', 1).arg(TMIN_MAX, 0, 'f', 1);
+    queryString += QString(" AND CAST(tmax AS float) >= %1 AND CAST(tmax AS float) <= %2 AND CAST(prec AS float) >= %3")
+                       .arg(TMAX_MIN, 0, 'f', 1).arg(TMAX_MAX, 0, 'f', 1).arg(PREC_MIN, 0, 'f', 1);
 
     QSqlQuery query = dbMeteo.exec(queryString);
     query.first();
@@ -192,20 +200,20 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
         errorStr = query.lastError().text();
         return false;
     }
-    int count;
 
+    int count;
     getValue(query.value(0), &count);
     QDate temp(year.toInt(), 1, 1);
     int daysInYear = temp.daysInYear();
 
-    if (count < (daysInYear-MAX_MISSING_TOT_DAYS))
+    if (count < (daysInYear - MAX_MISSING_TOT_DAYS))
     {
         errorStr = "incomplete year, valid data missing more than MAX_MISSING_DAYS";
         return false;
     }
 
     // check consecutive missing days (1 missing day allowed for temperature)
-    queryString = "SELECT * FROM '" + table +"'" + "WHERE strftime('%Y',date) = '" + year +"'";
+    queryString = "SELECT * FROM '" + table + "' WHERE strftime('%Y',date) = '" + year + "'";
     query = dbMeteo.exec(queryString);
 
     query.first();
@@ -216,17 +224,11 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
     }
 
     QDate date;
-    QDate previousDate(year.toInt()-1, 12, 31);
+    QDate previousDate(year.toInt() - 1, 12, 31);
     QDate lastDate(year.toInt(), 12, 31);
     float tmin = NODATA;
     float tmax = NODATA;
     float prec = NODATA;
-    float tmin_min = TMIN_MIN.toFloat();
-    float tmin_max = TMIN_MAX.toFloat();
-
-    float tmax_min = TMAX_MIN.toFloat();
-    float tmax_max = TMAX_MAX.toFloat();
-    float prec_min = PREC_MIN.toFloat();
 
     int invalidTemp = 0;
     int invalidPrec = 0;
@@ -237,22 +239,24 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
         getValue(query.value("tmin"), &tmin);
         getValue(query.value("tmax"), &tmax);
         getValue(query.value("prec"), &prec);
+
         // 2 days missing
-        if (previousDate.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T+1))
+        if (previousDate.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
         {
             errorStr = "incomplete year, missing more than 1 consecutive days";
             return false;
         }
         // 1 day missing, the next one invalid temp
-        if ( (previousDate.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T+1)) && (tmin < tmin_min || tmin > tmin_max || tmax < tmax_min || tmax > tmax_max ) )
+        if ((previousDate.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
+            && (tmin < TMIN_MIN || tmin > TMIN_MAX || tmax < TMAX_MIN || tmax > TMAX_MAX))
         {
             errorStr = "incomplete year, missing valid data (temp) more than 1 consecutive days";
             return false;
         }
         // no day missing, check valid temp
-        if (tmin < tmin_min || tmin > tmin_max || tmax < tmax_min || tmax > tmax_max )
+        if (tmin < TMIN_MIN || tmin > TMIN_MAX || tmax < TMAX_MIN || tmax > TMAX_MAX)
         {
-            invalidTemp = invalidTemp + 1;
+            invalidTemp++;
             if (invalidTemp > 1)
             {
                 errorStr = "incomplete year, missing valid data (temp) more than 1 consecutive days";
@@ -265,11 +269,11 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
         }
 
         // check valid prec
-        if (prec < prec_min )
+        if (prec < 0.f)
         {
-            invalidPrec = invalidPrec + int(previousDate.daysTo(date));
+            invalidPrec += int(previousDate.daysTo(date));
             // 7 day missing, the next one invalid
-            if ( invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC )
+            if (invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC)
             {
                 errorStr = "incomplete year, missing valid data (prec) more than 7 consecutive days";
                 return false;
@@ -282,17 +286,19 @@ bool checkYearDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const Q
         previousDate = date;
 
     }
-    while(query.next());
+    while (query.next());
 
     // check last day (temp)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTemp > 0) )
+    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T
+        || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTemp > 0))
     {
         errorStr = "incomplete year, missing more than 1 consecutive days (temp)";
         return false;
     }
 
     // check last day (prec)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_PREC || (date.daysTo(lastDate) + invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC ) )
+    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_PREC
+        || (date.daysTo(lastDate) + invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC))
     {
         errorStr = "incomplete year, missing more than 1 consecutive days (prec)";
         return false;
@@ -331,155 +337,6 @@ bool getLastDateDbMeteo(const QSqlDatabase &dbMeteo, const QString &table, const
 }
 
 
-bool checkYearMeteoGridFixedFields(const QSqlDatabase &dbMeteo, const QString &tableD, const QString &fieldTime,
-                                   const QString &fieldTmin, const QString &fieldTmax, const QString &fieldPrec,
-                                   const QString &yearStr, QString &errorStr)
-{
-    errorStr = "";
-
-    const QString TMIN_MIN = "-50.0";
-    const QString TMIN_MAX = "40.0";
-
-    const QString TMAX_MIN = "-40.0";
-    const QString TMAX_MAX = "50.0";
-
-    const QString PREC_MIN = "0.0";
-
-    // count valid temp and prec
-    QString statement = QString("SELECT COUNT(`%1`) FROM `%2` "
-                                "WHERE DATE_FORMAT(`%1`,'%Y') = '%3' AND `%4` NOT LIKE '' "
-                                "AND `%5` NOT LIKE '' AND `%6` NOT LIKE ''").arg(fieldTime, tableD, yearStr, fieldTmin, fieldTmax, fieldPrec);
-    statement = statement + QString(" AND `%1` >= '%2' AND `%1` <= '%3'").arg(fieldTmin, TMIN_MIN, TMIN_MAX);
-    statement = statement + QString(" AND `%1` >= '%2' AND `%1` <= '%3' AND `%4` >= '%5'").arg(fieldTmax, TMAX_MIN, TMAX_MAX, fieldPrec, PREC_MIN);
-
-    QSqlQuery qry(dbMeteo);
-    if(! qry.exec(statement) )
-    {
-        errorStr = qry.lastError().text();
-        return false;
-    }
-    qry.first();
-    if (! qry.isValid())
-    {
-        errorStr = qry.lastError().text();
-        return false;
-    }
-
-    int count;
-    getValue(qry.value(0), &count);
-    int year = yearStr.toInt();
-
-    QDate temp(year, 1, 1);
-    int daysInYear = temp.daysInYear();
-
-    if (count < (daysInYear-MAX_MISSING_TOT_DAYS))
-    {
-        errorStr = "incomplete year, missing more than " + QString::number(MAX_MISSING_TOT_DAYS) + " days";
-        return false;
-    }
-
-    // check consecutive missing days (1 missing day allowed for temperature)
-    statement = QString("SELECT * FROM `%1` WHERE DATE_FORMAT(`%2`,'%Y') = '%3' ORDER BY `%2`").arg(tableD, fieldTime, yearStr);
-    if(! qry.exec(statement) )
-    {
-        errorStr = qry.lastError().text();
-        return false;
-    }
-
-    qry.first();
-    if (! qry.isValid())
-    {
-        errorStr = qry.lastError().text();
-        return false;
-    }
-
-    QDate date;
-    QDate previousDate(year-1, 12, 31);
-    QDate lastDate(year, 12, 31);
-    float tmin = NODATA;
-    float tmax = NODATA;
-    float prec = NODATA;
-    float tmin_min = TMIN_MIN.toFloat();
-    float tmin_max = TMIN_MAX.toFloat();
-
-    float tmax_min = TMAX_MIN.toFloat();
-    float tmax_max = TMAX_MAX.toFloat();
-    float prec_min = PREC_MIN.toFloat();
-
-    int invalidTemp = 0;
-    int invalidPrec = 0;
-
-    do
-    {
-        getValue(qry.value(fieldTime), &date);
-        getValue(qry.value(fieldTmin), &tmin);
-        getValue(qry.value(fieldTmax), &tmax);
-        getValue(qry.value(fieldPrec), &prec);
-        // 2 days missing
-        if (previousDate.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T+1))
-        {
-            errorStr = "incomplete year, missing more than 1 consecutive days";
-            return false;
-        }
-        // 1 day missing, the next one invalid temp
-        if ( (previousDate.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T+1)) && (tmin < tmin_min || tmin > tmin_max || tmax < tmax_min || tmax > tmax_max ) )
-        {
-            errorStr = "incomplete year, missing valid data (temp) more than 1 consecutive days";
-            return false;
-        }
-        // no day missing, check valid temp
-        if (tmin < tmin_min || tmin > tmin_max || tmax < tmax_min || tmax > tmax_max )
-        {
-            invalidTemp = invalidTemp + 1;
-            if (invalidTemp > 1)
-            {
-                errorStr = "incomplete year, missing valid data (temp) more than 1 consecutive days";
-                return false;
-            }
-        }
-        else
-        {
-            invalidTemp = 0;
-        }
-
-        // check valid prec
-        if (prec < prec_min )
-        {
-            invalidPrec = invalidPrec + int(previousDate.daysTo(date));
-            // 7 day missing, the next one invalid temp
-            if ( invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC )
-            {
-                errorStr = "incomplete year, missing valid data (prec) more than 7 consecutive days";
-                return false;
-            }
-        }
-        else
-        {
-            invalidPrec = 0;
-        }
-        previousDate = date;
-
-    }
-    while(qry.next());
-
-    // check last day (temp)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTemp > 0) )
-    {
-        errorStr = "incomplete year, missing more than 1 consecutive days (temp)";
-        return false;
-    }
-
-    // check last day (prec)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_PREC || (date.daysTo(lastDate) + invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC ) )
-    {
-        errorStr = "incomplete year, missing more than 1 consecutive days (prec)";
-        return false;
-    }
-
-    return true;
-}
-
-
 bool getLastDateGrid(const QSqlDatabase &dbMeteo, const QString &table, const QString &fieldTime,
                      const QString &year, QDate &lastDate, QString &errorStr)
 {
@@ -505,24 +362,19 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
                         int varCodeTmin, int varCodeTmax, int varCodePrec, const QString &yearStr, QString &error)
 {
     QSqlQuery qry(dbMeteo);
-
     error = "";
 
-    QString TMIN_MIN = "-50.0";
-    QString TMIN_MAX = "40.0";
-
-    QString TMAX_MIN = "-40.0";
-    QString TMAX_MAX = "50.0";
-
-    QString PREC_MIN = "0.0";
-
     // count valid temp and prec
-    QString statement = QString("SELECT COUNT(`%1`) FROM `%2` WHERE DATE_FORMAT(`%1`,'%Y') = '%3'").arg(fieldTime, tableD, yearStr);
-    statement = statement + QString(" AND ( (VariableCode = '%1' AND Value >= '%2' AND Value <= '%3')").arg(varCodeTmin).arg(TMIN_MIN, TMIN_MAX);
-    statement = statement + QString(" OR ( VariableCode = '%1' AND Value >= '%2' AND Value <= '%3') ").arg(varCodeTmax).arg(TMAX_MIN, TMAX_MAX);
-    statement = statement + QString(" OR ( VariableCode = '%1' AND Value >= '%2') )").arg(varCodePrec).arg(PREC_MIN);
+    QString statement = QString("SELECT COUNT(`%1`) FROM `%2` WHERE DATE_FORMAT(`%1`,'%Y') = '%3'")
+                            .arg(fieldTime, tableD, yearStr);
+    statement += QString(" AND ( (VariableCode = %1 AND Value >= %2 AND Value <= %3)")
+                     .arg(varCodeTmin).arg(TMIN_MIN, 0, 'f', 1).arg(TMIN_MAX, 0, 'f', 1);
+    statement += QString(" OR (VariableCode = %1 AND Value >= %2 AND Value <= %3)")
+                     .arg(varCodeTmax).arg(TMAX_MIN, 0, 'f', 1).arg(TMAX_MAX, 0, 'f', 1);
+    statement += QString(" OR (VariableCode = %1 AND Value >= %2) )")
+                     .arg(varCodePrec).arg(PREC_MIN, 0, 'f', 1);
 
-    if( !qry.exec(statement) )
+    if (! qry.exec(statement))
     {
         error = qry.lastError().text();
         return false;
@@ -533,15 +385,15 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
         error = qry.lastError().text();
         return false;
     }
-    int count;
 
+    int count;
     getValue(qry.value(0), &count);
     int year = yearStr.toInt();
     QDate temp(year, 1, 1);
     int daysInYear = temp.daysInYear();
 
     // 3 variables
-    if (count/3 < (daysInYear-MAX_MISSING_TOT_DAYS))
+    if (count / 3 < (daysInYear - MAX_MISSING_TOT_DAYS))
     {
         error = "incomplete year, valid data missing more than MAX_MISSING_DAYS";
         return false;
@@ -549,10 +401,12 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
 
     // check consecutive missing days (1 missing day allowed for temperature)
     statement = QString("SELECT * FROM `%1` WHERE DATE_FORMAT(`%2`,'%Y') = '%3' AND "
-                        "( VariableCode = '%4' OR VariableCode = '%5' OR VariableCode = '%6') "
-                        "ORDER BY `%2`").arg(tableD, fieldTime, yearStr).arg(varCodeTmin).arg(varCodeTmax).arg(varCodePrec);
+                        "(VariableCode = %4 OR VariableCode = %5 OR VariableCode = %6) "
+                        "ORDER BY `%2`")
+                    .arg(tableD, fieldTime, yearStr)
+                    .arg(varCodeTmin).arg(varCodeTmax).arg(varCodePrec);
 
-    if(! qry.exec(statement) )
+    if (! qry.exec(statement))
     {
         error = qry.lastError().text();
         return false;
@@ -566,20 +420,14 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
     }
 
     QDate date;
-    QDate previousDateTmin(year-1, 12, 31);
-    QDate previousDateTmax(year-1, 12, 31);
-    QDate previousDatePrec(year-1, 12, 31);
+    QDate previousDateTmin(year - 1, 12, 31);
+    QDate previousDateTmax(year - 1, 12, 31);
+    QDate previousDatePrec(year - 1, 12, 31);
     QDate lastDate(year, 12, 31);
     float tmin = NODATA;
     float tmax = NODATA;
     float prec = NODATA;
     int variableCode = NODATA;
-    float tmin_min = TMIN_MIN.toFloat();
-    float tmin_max = TMIN_MAX.toFloat();
-
-    float tmax_min = TMAX_MIN.toFloat();
-    float tmax_max = TMAX_MAX.toFloat();
-    float prec_min = PREC_MIN.toFloat();
 
     int invalidTempMin = 0;
     int invalidTempMax = 0;
@@ -594,21 +442,22 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
         {
             getValue(qry.value("Value"), &tmin);
             // 2 days missing
-            if (previousDateTmin.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T+1))
+            if (previousDateTmin.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
             {
                 error = "incomplete year, missing more than 1 consecutive days";
                 return false;
             }
             // 1 day missing, the next one invalid temp
-            if ( (previousDateTmin.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T+1)) && (tmin < tmin_min || tmin > tmin_max) )
+            if ((previousDateTmin.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
+                && (tmin < TMIN_MIN || tmin > TMIN_MAX))
             {
                 error = "incomplete year, missing valid data (temp) more than 1 consecutive days";
                 return false;
             }
             // no day missing, check valid temp
-            if (tmin < tmin_min || tmin > tmin_max)
+            if (tmin < TMIN_MIN || tmin > TMIN_MAX)
             {
-                invalidTempMin = invalidTempMin + 1;
+                invalidTempMin++;
                 if (invalidTempMin > 1)
                 {
                     error = "incomplete year, missing valid data (temp) more than 1 consecutive days";
@@ -625,21 +474,22 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
         {
             getValue(qry.value("Value"), &tmax);
             // 2 days missing
-            if (previousDateTmax.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T+1))
+            if (previousDateTmax.daysTo(date) > (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
             {
                 error = "incomplete year, missing more than 1 consecutive days";
                 return false;
             }
             // 1 day missing, the next one invalid temp
-            if ( (previousDateTmax.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T+1)) && (tmax < tmax_min || tmax > tmax_max) )
+            if ((previousDateTmax.daysTo(date) == (MAX_MISSING_CONSECUTIVE_DAYS_T + 1))
+                && (tmax < TMAX_MIN || tmax > TMAX_MAX))
             {
                 error = "incomplete year, missing valid data (temp) more than 1 consecutive days";
                 return false;
             }
             // no day missing, check valid temp
-            if (tmax < tmax_min || tmax > tmax_max)
+            if (tmax < TMAX_MIN || tmax > TMAX_MAX)
             {
-                invalidTempMax = invalidTempMax + 1;
+                invalidTempMax++;
                 if (invalidTempMax > 1)
                 {
                     error = "incomplete year, missing valid data (temp) more than 1 consecutive days";
@@ -656,14 +506,14 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
         {
             getValue(qry.value("Value"), &prec);
             // check valid prec
-            if (prec < prec_min )
+            if (prec < 0.f)
             {
-                invalidPrec = invalidPrec + int(previousDatePrec.daysTo(date));
+                invalidPrec += int(previousDatePrec.daysTo(date));
                 // 7 day missing, the next one invalid temp
-                if ( invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC )
+                if (invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC)
                 {
-                     error = "incomplete year, missing valid data (prec) more than 7 consecutive days";
-                     return false;
+                    error = "incomplete year, missing valid data (prec) more than 7 consecutive days";
+                    return false;
                 }
             }
             else
@@ -674,23 +524,26 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
         }
 
     }
-    while(qry.next());
+    while (qry.next());
 
     // check last day (tempMin)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTempMin > 0) )
+    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T
+        || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTempMin > 0))
     {
         error = "incomplete year, missing more than 1 consecutive days (tempMin)";
         return false;
     }
     // check last day (tempMax)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTempMax > 0) )
+    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_T
+        || (date.daysTo(lastDate) == MAX_MISSING_CONSECUTIVE_DAYS_T && invalidTempMax > 0))
     {
         error = "incomplete year, missing more than 1 consecutive days (tempMax)";
         return false;
     }
 
     // check last day (prec)
-    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_PREC || (date.daysTo(lastDate) + invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC ) )
+    if (date.daysTo(lastDate) > MAX_MISSING_CONSECUTIVE_DAYS_PREC
+        || (date.daysTo(lastDate) + invalidPrec > MAX_MISSING_CONSECUTIVE_DAYS_PREC))
     {
         error = "incomplete year, missing more than 1 consecutive days (prec)";
         return false;
@@ -700,8 +553,20 @@ bool checkYearMeteoGrid(const QSqlDatabase &dbMeteo, const QString &tableD, cons
 }
 
 
+// average of the valid values, NODATA if both are missing
+static float averageValidValues(float value1, float value2)
+{
+    if (isEqual(value1, NODATA))
+        return value2;
+    if (isEqual(value2, NODATA))
+        return value1;
+
+    return (value1 + value2) * 0.5f;
+}
+
+
 bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
-                            Crit3DMeteoPoint &meteoPoint, int year, QString &errorStr)
+                             Crit3DMeteoPoint &meteoPoint, int year, QString &errorStr)
 {
     errorStr = "";
     QSqlQuery query(dbMeteo);
@@ -729,12 +594,6 @@ bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
     float prec = NODATA;
     float waterTable = NODATA;
     QDate myDate;
-
-    const float TMIN_MIN = -50;
-    const float TMIN_MAX = 40;
-
-    const float TMAX_MIN = -40;
-    const float TMAX_MAX = 60;
 
     const QList<QString> fieldList = getFieldsUpperCase(query);
     const bool existWatertable = fieldList.contains("WATERTABLE");
@@ -793,12 +652,12 @@ bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
     const QDate firstDate(year, 1, 1);
     const int daysInYear = firstDate.daysInYear();
 
+    // original values (not filled) of the previous day
     float prevTmin = NODATA;
     float prevTmax = NODATA;
-    float nextTmin = NODATA;
-    float nextTmax = NODATA;
 
-    // fill NODATA values with average values of day before and next.
+    // fill NODATA values with average values of day before and next (or the only valid one).
+    // If both are missing the value remains NODATA
     for (int i = 0; i < daysInYear; i++)
     {
         const Crit3DDate currentDate = getCrit3DDate(firstDate.addDays(i));
@@ -807,51 +666,26 @@ bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
         tavg = meteoPoint.getMeteoPointValueD(currentDate, dailyAirTemperatureAvg);
         prec = meteoPoint.getMeteoPointValueD(currentDate, dailyPrecipitation);
 
+        const float originalTmin = tmin;
+        const float originalTmax = tmax;
+
         if (isEqual(tmin, NODATA))
         {
-            if (i != 0 && i != (daysInYear-1))
-            {
-                prevTmin = meteoPoint.getMeteoPointValueD(currentDate.addDays(-1), dailyAirTemperatureMin);
-                nextTmin = meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMin);
-                tmin = (prevTmin + nextTmin) * 0.5f;
-            }
-            else if (i == 0)
-            {
-                nextTmin = meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMin);
-                tmin = nextTmin;
-            }
-            else if (i == (daysInYear-1))
-            {
-                prevTmin = meteoPoint.getMeteoPointValueD(currentDate.addDays(-1), dailyAirTemperatureMin);
-                tmin = prevTmin;
-            }
-
+            const float nextTmin = (i < daysInYear-1)
+            ? meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMin) : NODATA;
+            tmin = averageValidValues(prevTmin, nextTmin);
             meteoPoint.setMeteoPointValueD(currentDate, dailyAirTemperatureMin, tmin);
         }
 
         if (isEqual(tmax, NODATA))
         {
-            if (i != 0 && i != (daysInYear-1))
-            {
-                prevTmax = meteoPoint.getMeteoPointValueD(currentDate.addDays(-1), dailyAirTemperatureMax);
-                nextTmax = meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMax);
-                tmax = (prevTmax + nextTmax) * 0.5f;
-            }
-            else if (i == 0)
-            {
-                nextTmax = meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMax);
-                tmax = nextTmax;
-            }
-            else if (i == (daysInYear-1))
-            {
-                prevTmax = meteoPoint.getMeteoPointValueD(currentDate.addDays(-1), dailyAirTemperatureMax);
-                tmax = prevTmax;
-            }
-
+            const float nextTmax = (i < daysInYear-1)
+            ? meteoPoint.getMeteoPointValueD(currentDate.addDays(1), dailyAirTemperatureMax) : NODATA;
+            tmax = averageValidValues(prevTmax, nextTmax);
             meteoPoint.setMeteoPointValueD(currentDate, dailyAirTemperatureMax, tmax);
         }
 
-        if (isEqual(tavg, NODATA))
+        if (isEqual(tavg, NODATA) && ! isEqual(tmin, NODATA) && ! isEqual(tmax, NODATA))
         {
             tavg = (tmin + tmax) * 0.5f;
             meteoPoint.setMeteoPointValueD(currentDate, dailyAirTemperatureAvg, tavg);
@@ -862,6 +696,9 @@ bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
             prec = 0;
             meteoPoint.setMeteoPointValueD(currentDate, dailyPrecipitation, prec);
         }
+
+        prevTmin = originalTmin;
+        prevTmax = originalTmax;
     }
 
     return true;
@@ -879,9 +716,15 @@ bool fillDailyDataCriteria1D(const QSqlDatabase &dbMeteo, const QString &table,
  */
 bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int maxNrDays, QString &errorStr)
 {
-    const int MAX_MISSING_DAYS = 3;
+    constexpr int MAX_MISSING_DAYS = 3;
 
     const QString meteoID = QString::fromStdString(meteoPoint.id);
+
+    if (meteoPoint.obsDataD.empty())
+    {
+        errorStr = meteoID + " wrong METEO: meteoPoint is not initialized.";
+        return false;
+    }
 
     // first date
     query.first();
@@ -931,8 +774,19 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
 
         if (myDate != previousDate)
         {
+            // last assigned values: they must be updated before filling the missing days
+            previousTmax = tmax;
+            previousTmin = tmin;
+            previousWaterTable = waterTable;
+
             if (myDate != expectedDate)
             {
+                if (myDate < expectedDate)
+                {
+                    errorStr = meteoID + " wrong METEO: dates are not ordered (" + myDate.toString("yyyy-MM-dd") + ").";
+                    return false;
+                }
+
                 if (expectedDate.daysTo(myDate) > MAX_MISSING_DAYS)
                 {
                     errorStr = meteoID + " wrong METEO: too many missing data." + expectedDate.toString();
@@ -941,31 +795,42 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
                 else
                 {
                     // fill missing data
-                    while (myDate != expectedDate)
+                    while (myDate != expectedDate && (maxNrDays == NODATA || currentIndex < maxNrDays))
                     {
                         tmin = previousTmin;
                         tmax = previousTmax;
-                        tmed = (tmin + tmax) * 0.5f;
+                        tmed = (! isEqual(tmin, NODATA) && ! isEqual(tmax, NODATA)) ? (tmin + tmax) * 0.5f : NODATA;
                         prec = 0;
                         et0 = NODATA;
                         waterTable = previousWaterTable;
 
-                        const Crit3DDate date = getCrit3DDate(expectedDate);
-                        meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMin, tmin);
-                        meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMax, tmax);
-                        meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureAvg, tmed);
-                        meteoPoint.setMeteoPointValueD(date, dailyPrecipitation, prec);
-                        meteoPoint.setMeteoPointValueD(date, dailyReferenceEvapotranspirationHS, et0);
-                        meteoPoint.setMeteoPointValueD(date, dailyWaterTableDepth, waterTable);
+                        const Crit3DDate critDate = getCrit3DDate(expectedDate);
+                        const int obsIndex = meteoPoint.obsDataD[0].date.daysTo(critDate);
 
+                        if (obsIndex >= 0 && obsIndex < int(meteoPoint.obsDataD.size()))
+                        {
+                            meteoPoint.setMeteoPointValueD(critDate, dailyAirTemperatureMin, tmin);
+                            meteoPoint.setMeteoPointValueD(critDate, dailyAirTemperatureMax, tmax);
+                            meteoPoint.setMeteoPointValueD(critDate, dailyAirTemperatureAvg, tmed);
+                            meteoPoint.setMeteoPointValueD(critDate, dailyPrecipitation, prec);
+                            meteoPoint.setMeteoPointValueD(critDate, dailyReferenceEvapotranspirationHS, et0);
+                            meteoPoint.setMeteoPointValueD(critDate, dailyWaterTableDepth, waterTable);
+                        }
+                        else
+                        {
+                            errorStr = meteoID + " wrong METEO: index out of range.";
+                            return false;
+                        }
+
+                        wrongDate.push_back(expectedDate.toString("yyyy-MM-dd"));
                         expectedDate = expectedDate.addDays(1);
+                        currentIndex++;
                     }
+
+                    if (maxNrDays != NODATA && currentIndex >= maxNrDays)
+                        break;
                 }
             }
-
-            previousTmax = tmax;
-            previousTmin = tmin;
-            previousWaterTable = waterTable;
 
             // mandatory variables
             getValue(query.value("tmin"), &tmin);
@@ -974,8 +839,8 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
 
             // check
             if (prec < 0.f) prec = NODATA;
-            if ((tmin < -60.f) || (tmin > 50.f)) tmin = NODATA;
-            if ((tmax < -50.f) || (tmax > 60.f)) tmax = NODATA;
+            if ((tmin < TMIN_MIN) || (tmin > TMIN_MAX)) tmin = NODATA;
+            if ((tmax < TMAX_MIN) || (tmax > TMAX_MAX)) tmax = NODATA;
 
             if (isEqual(tmin, NODATA) || isEqual(tmax, NODATA) || isEqual(prec, NODATA))
             {
@@ -998,13 +863,16 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
             // NOT mandatory variables
 
             // TAVG [°C]
+            const float computedTavg = (! isEqual(tmin, NODATA) && ! isEqual(tmax, NODATA))
+                                       ? (tmin + tmax) * 0.5f : NODATA;
             if (existTavg)
             {
                 getValue(query.value("tavg"), &tmed);
-                if (isEqual(tmed, NODATA) || (tmed < -40.f) || (tmed > 50.f))
-                     tmed = (tmin + tmax) * 0.5f;
+                if (isEqual(tmed, NODATA) || (tmed < TMIN_MIN) || (tmed > TMAX_MAX))
+                    tmed = computedTavg;
             }
-            else tmed = (tmin + tmax) * 0.5f;
+            else
+                tmed = computedTavg;
 
             // ET0 [mm]
             if (existEt0)
@@ -1027,15 +895,16 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
                 waterTable = NODATA;
             }
 
-            const Crit3DDate date = getCrit3DDate(myDate);
-            if (meteoPoint.obsDataD[0].date.daysTo(date) < (int)meteoPoint.obsDataD.size())
+            const Crit3DDate crit3Date = getCrit3DDate(myDate);
+            const int obsIndex = meteoPoint.obsDataD[0].date.daysTo(crit3Date);
+            if (obsIndex >= 0 && obsIndex < int(meteoPoint.obsDataD.size()))
             {
-                meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMin, float(tmin));
-                meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureMax, float(tmax));
-                meteoPoint.setMeteoPointValueD(date, dailyAirTemperatureAvg, float(tmed));
-                meteoPoint.setMeteoPointValueD(date, dailyPrecipitation, float(prec));
-                meteoPoint.setMeteoPointValueD(date, dailyReferenceEvapotranspirationHS, float(et0));
-                meteoPoint.setMeteoPointValueD(date, dailyWaterTableDepth, waterTable);
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyAirTemperatureMin, float(tmin));
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyAirTemperatureMax, float(tmax));
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyAirTemperatureAvg, float(tmed));
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyPrecipitation, float(prec));
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyReferenceEvapotranspirationHS, float(et0));
+                meteoPoint.setMeteoPointValueD(crit3Date, dailyWaterTableDepth, waterTable);
             }
             else
             {
@@ -1048,7 +917,7 @@ bool readDailyDataCriteria1D(QSqlQuery &query, Crit3DMeteoPoint &meteoPoint, int
             currentIndex++;
         }
 
-    } while(query.next() && (currentIndex < maxNrDays || maxNrDays == NODATA));
+    } while( (maxNrDays == NODATA || currentIndex < maxNrDays) && query.next() );
 
     if (wrongDate.size() > 0)
     {
@@ -1075,8 +944,10 @@ int getDurationOfPrecipitation(int month, double latitude)
     {
         switch (month)
         {
+        case 4:     // April
         case 5:     // May
         case 9:     // September
+        case 10:    // October
             precDuration = 8;
             break;
         case 6:     // June
@@ -1090,10 +961,10 @@ int getDurationOfPrecipitation(int month, double latitude)
     }
     else
     {
-        // south emisphere
+        // south hemisphere
         switch (month)
         {
-        case 11: case 3:
+        case 10: case 11: case 3: case 4:
             precDuration = 8;
             break;
         case 12:
@@ -1107,4 +978,3 @@ int getDurationOfPrecipitation(int month, double latitude)
 
     return precDuration;
 }
-

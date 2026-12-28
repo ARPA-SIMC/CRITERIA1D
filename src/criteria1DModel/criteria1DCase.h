@@ -4,7 +4,7 @@
     #ifndef SOIL_H
         #include "soil.h"
     #endif
-    #ifndef CARBON_H
+    #ifndef CARBON_NITROGEN_H
         #include "carbonNitrogen.h"
     #endif
     #ifndef CROP_H
@@ -70,6 +70,7 @@
         soil::Crit3DFittingOptions fittingOptions;
 
         std::vector<double> prevWaterContent;           // [mm]
+        std::vector<double> prevWaterPotential;         // [kPa]
 
         // CROP
         Crit3DCrop crop;
@@ -85,24 +86,25 @@
 
         Crit1DCase();
 
-        bool initializeSoil(std::string &error);
+        bool initializeSoil(std::string &errorStr);
         bool initializeWaterContent(const Crit3DDate &myDate);
         bool fillWaterTableData();
 
-        bool computeDailyModel(const Crit3DDate &myDate, std::string &error);
+        bool computeDailyModel(const Crit3DDate &myDate, std::string &errorStr);
 
-        double getVolumetricWaterContent(double computationDepth);
-        double getDegreeOfSaturation(double computationDepth);
-        double getWaterPotential(double computationDepth);
-        double getAvailableWaterFraction(double computationDepth);
-        double getSlopeStability(double computationDepth);
+        double getVolumetricWaterContent(double computationDepth) const;
+        double getDegreeOfSaturation(double computationDepth) const;
+        double getWaterPotential(double computationDepth) const;
+        double getAvailableWaterFraction(double computationDepth) const;
+        double getSlopeStability(double computationDepth) const;
 
-        double getWaterDeficitSum(double computationDepth);
-        double getWaterCapacitySum(double computationDepth);
-        double getAvailableWaterSum(double computationDepth);
-        double getSoilWaterIndex(double computationDepth);
+        double getWaterDeficitSum(double computationDepth) const;
+        double getWaterCapacitySum(double computationDepth) const;
+        double getAvailableWaterSum(double computationDepth) const;
+        double getSoilWaterIndex(double computationDepth) const;
 
-        double getPloughedSoilDepth() { return _ploughedSoilDepth; }
+        double getPloughedSoilDepth() const
+        { return _ploughedSoilDepth; }
 
     private:
         double _minLayerThickness;       // [m]
@@ -111,18 +113,20 @@
         double _ploughedSoilDepth;       // [m]
 
         double _lx, _ly;                 // [m]
+        double _drainSpacing;            // [m]
         double _area;                    // [m2]
 
         bool initializeNumericalFluxes(std::string &errorStr);
-        bool computeNumericalFluxes(const Crit3DDate &myDate, std::string &error);
+        bool computeNumericalFluxes(const Crit3DDate &myDate, std::string &errorStr);
 
-        bool computeWaterFluxes(const Crit3DDate &myDate, std::string &error);
+        bool computeWaterFluxes(const Crit3DDate &myDate, std::string &errorStr);
 
         double checkIrrigationDemand(int doy, double currentPrec, double precForecast, double maxTranspiration);
 
         void storeWaterContent();
         void restoreWaterContent();
-        double getTotalWaterContent();
+
+        double getTotalWaterContent() const;
 
     };
 

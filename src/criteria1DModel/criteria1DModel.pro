@@ -45,10 +45,10 @@ HEADERS += \
     water1D.h
 
 SOURCES += \
+    carbonNitrogenModel.cpp \
     criteria1DCase.cpp \
     criteria1DMeteo.cpp \
     criteria1DProject.cpp \
-    carbonNitrogenModel.cpp \
     water1D.cpp
 
 unix {

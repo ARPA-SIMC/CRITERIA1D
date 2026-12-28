@@ -24,13 +24,13 @@
     gantolini@arpae.it
 */
 
-#include <math.h>
+#include <cmath>
 #include <algorithm>
 
 #include "commonConstants.h"
+#include "basicMath.h"
 #include "water1D.h"
 #include "soil.h"
-#include "basicMath.h"
 #include "crop.h"
 #include "soilFluxes3D.h"
 
@@ -65,7 +65,6 @@ bool initializeWater(std::vector<soil::Crit1DLayer> &soilLayers)
  * \return drainage         [mm] deep drainage
  * \author Margot van Soetendael
  * \note P.M.Driessen, 1986, "The water balance of soil"
- * TODO extend to geometric soilLayers
  */
 double computeInfiltration(std::vector<soil::Crit1DLayer> &soilLayers, double inputWater, double ploughedSoilDepth)
 {
@@ -266,12 +265,6 @@ double computeInfiltration(std::vector<soil::Crit1DLayer> &soilLayers, double in
         }
     }
 
-    // update water potential
-    for (unsigned i=1; i < nrLayers; i++)
-    {
-        soilLayers[i].waterPotential = soilLayers[i].getWaterPotential();           // [kPa]
-    }
-
     return drainage;
 }
 
@@ -292,11 +285,11 @@ static double computeMaxSteadyRise(double psi, double height, const soil::Crit3D
     const int NR_NODES = 40;
     const double psiMin = std::min(std::max(horizon.vanGenuchten.he, 0.01), 0.5 * psi);     // [kPa]
     double h[NR_NODES], k[NR_NODES];                                                        // [m] [mm day-1]
-    const double ratio = log(std::max(psi / psiMin, 1.01)) / (NR_NODES - 2);
+    const double ratio = std::log(std::max(psi / psiMin, 1.01)) / (NR_NODES - 2);
 
     for (int j = 0; j < NR_NODES; j++)
     {
-        const double currentPsi = (j == 0) ? 0.0 : psiMin * exp(ratio * (j - 1));           // [kPa]
+        const double currentPsi = (j == 0) ? 0.0 : psiMin * std::exp(ratio * (j - 1));           // [kPa]
         const double satDegree = soil::degreeOfSaturationFromSignPsi(-currentPsi, horizon);
         h[j] = soil::kPaToMeters(currentPsi);
         k[j] = soil::waterConductivity(satDegree, horizon) * 10.0;                          // [cm day-1] -> [mm day-1]
@@ -481,7 +474,7 @@ double computeEvaporation(std::vector<soil::Crit1DLayer> &soilLayers, double max
 
         const double coeffDepth = std::max((layerDepth - minDepth) / (MAX_EVAPORATION_DEPTH - minDepth), 0.0);
         // evaporation coefficient: 1 at depthMin, ~0.1 at maximum depth for evaporation
-        coeffEvap[i-1] = exp(-2 * coeffDepth);
+        coeffEvap[i-1] = std::exp(-2 * coeffDepth);
 
         sumCoeff += coeffEvap[i-1];
     }
@@ -556,44 +549,101 @@ double computeSurfaceRunoff(const Crit3DCrop &myCrop, std::vector<soil::Crit1DLa
 
 
 /*!
- * \brief Compute lateral drainage
+ * \brief Compute lateral drainage: sum of two fluxes
+ * 1) flux towards drains/ditches  (P.M.Driessen, 1986, eq.58)
+ * 2) downslope flux (Darcy, hydraulic gradient = sine of the slope angle)
  * \param soilLayers vector
- * \param fieldWidth       [m]
- * \note P.M.Driessen, 1986, eq.58
+ * \param drainSpacing     [m]  distance between drains/ditches (zero or NODATA: no drains)
+ * \param slopeLength      [m]  length of the slope
+ * \param slope            [-]  tangent of the slope angle
+ * \note the drains flux refers to the whole profile: it is computed only once,
+ *       using the equivalent saturated thickness above the drains.
+ *       In this way the result does not depend on the number of layers.
+ * \note only the water above the critical threshold can be drained
  * \return total lateral drainage [mm]
  */
-double computeLateralDrainage(std::vector<soil::Crit1DLayer> &soilLayers, double fieldWidth)
+double computeLateralDrainage(std::vector<soil::Crit1DLayer> &soilLayers, double drainSpacing,
+                              double slopeLength, double slope)
 {
     if (soilLayers.empty())
         return NODATA;
 
-    const double drainRadius = 0.25;        // [m] radius of drain
-    const double drainDepth = 1.0;          // [m] depth of drain
+    const double drainRadius = 0.25;            // [m] radius of drain
+    const double drainDepth = 1.0;              // [m] depth of drain
+    const double hvConductivityRatio = 4.0;     // [-] horizontal/vertical conductivity (default value of the numerical solution)
 
-    const unsigned nrLayers = unsigned(soilLayers.size());
+    const size_t nrLayers = soilLayers.size();
 
-    double lateralDrainageSum = 0;          // [mm]
-    for (unsigned int i = 1; i < nrLayers; i++)
+    // the equation is valid only if the spacing is greater than the drain perimeter
+    const bool existDrains = (drainSpacing > PI * drainRadius);
+
+    const double sinSlope = (slope > 0.0) ? slope / std::sqrt(1.0 + slope * slope) : 0.0;       // [-]
+
+    std::vector<double> surplus(nrLayers, 0.0);         // [mm] water above the critical threshold
+    std::vector<double> drainSurplus(nrLayers, 0.0);    // [mm] surplus above the drain depth
+    double drainSurplusSum = 0.0;                       // [mm]
+    double saturatedThickness = 0.0;                    // [m] equivalent saturated thickness above the drains
+    double k0Sum = 0.0;                                 // [cm day-1 m]
+
+    for (size_t i = 1; i < nrLayers; i++)
     {
-        if (soilLayers[i].depth > drainDepth)
-            break;
+        const double surplusRange = soilLayers[i].SAT - soilLayers[i].critical;                 // [mm]
+        if (surplusRange <= EPSILON)
+            continue;
 
-        const double waterSurplus = soilLayers[i].waterContent - soilLayers[i].critical;    // [mm]
-        const double surplusRange = soilLayers[i].SAT - soilLayers[i].critical;             // [mm]
-        if (waterSurplus > 0.0 && surplusRange > EPSILON)
+        surplus[i] = std::max(0.0, soilLayers[i].waterContent - soilLayers[i].critical);
+        if (surplus[i] <= 0.0)
+            continue;
+
+        // part of the layer above the drains
+        const double upperDepth = soilLayers[i].depth - soilLayers[i].thickness * 0.5;          // [m]
+        const double thicknessAbove = std::min(soilLayers[i].thickness, drainDepth - upperDepth);
+        if (thicknessAbove > 0.0)
         {
-            const double satFactor = waterSurplus / surplusRange;                           // [-]
+            const double satFactor = std::min(1.0, surplus[i] / surplusRange);                  // [-]
+            const double layerSatThickness = satFactor * thicknessAbove;                        // [m]
 
-            const double hydrHead = satFactor * (drainDepth - soilLayers[i].depth);         // [m]
+            saturatedThickness += layerSatThickness;
+            k0Sum += soilLayers[i].horizonPtr->Driessen.k0 * layerSatThickness;
 
-            const double maxDrainage = 10 * soilLayers[i].horizonPtr->Driessen.k0 * hydrHead /
-                    (hydrHead + (fieldWidth / PI) * log(fieldWidth / (PI * drainRadius)));  // [mm]
-
-            const double layerDrainage = std::min(waterSurplus, maxDrainage);               // [mm]
-
-            soilLayers[i].waterContent -= layerDrainage;
-            lateralDrainageSum += layerDrainage;
+            drainSurplus[i] = surplus[i] * thicknessAbove / soilLayers[i].thickness;
+            drainSurplusSum += drainSurplus[i];
         }
+    }
+
+    // 1) flux towards the drains (whole profile)
+    double drainFlux = 0.0;                             // [mm]
+    if (existDrains && saturatedThickness > 0.0)
+    {
+        const double k0 = 10.0 * k0Sum / saturatedThickness;                                    // [mm day-1]
+        const double drainResistance = (drainSpacing / PI)
+                                       * std::log(drainSpacing / (PI * drainRadius));           // [m]
+
+        drainFlux = k0 * saturatedThickness / (saturatedThickness + drainResistance);
+        drainFlux = std::min(drainFlux, drainSurplusSum);
+    }
+
+    double lateralDrainageSum = 0.0;                    // [mm]
+    for (size_t i = 1; i < nrLayers; i++)
+    {
+        if (surplus[i] <= 0.0)
+            continue;
+
+        double layerDrainage = 0.0;                     // [mm]
+        if (drainSurplus[i] > 0.0)
+            layerDrainage = drainFlux * drainSurplus[i] / drainSurplusSum;
+
+        // 2) downslope flux
+        if (sinSlope > 0.0)
+        {
+            const double kHorizontal = 10.0 * hvConductivityRatio * soilLayers[i].getWaterConductivity();  // [mm day-1]
+            layerDrainage += kHorizontal * sinSlope * soilLayers[i].thickness / slopeLength;
+        }
+
+        layerDrainage = std::min(layerDrainage, surplus[i]);
+
+        soilLayers[i].waterContent -= layerDrainage;
+        lateralDrainageSum += layerDrainage;
     }
 
     return lateralDrainageSum;
