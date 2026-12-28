@@ -1355,6 +1355,13 @@ namespace soil
                     horizon.bulkDensity = soil::estimateBulkDensity(horizon, horizon.vanGenuchten.thetaS / (1.0 - TRAPPED_AIR_FRACTION));
                 }
             }
+            else
+            {
+                // warning (not fatal)
+                errorStr = "water retention fitting not applied (nr. of values: "
+                           + std::to_string(horizon.dbData.waterRetention.size())
+                           + "): texture class parameters are used.";
+            }
         }
 
         // Mualem denominators (always, after optional fitting)
@@ -1391,12 +1398,12 @@ namespace soil
                 if (horizon.dbData.kSat < (refKSat / 100.))
                 {
                     horizon.waterConductivity.kSat = refKSat / 100.;
-                    errorStr = "Ksat is out of class limits.";
+                    errorStr += (errorStr.empty() ? "" : " ") + std::string("Ksat is out of class limits.");
                 }
                 else if (horizon.dbData.kSat > (refKSat * 100.))
                 {
                     horizon.waterConductivity.kSat = refKSat * 100.;
-                    errorStr = "Ksat is out of class limits.";
+                    errorStr += (errorStr.empty() ? "" : " ") + std::string("Ksat is out of class limits.");
                 }
                 else
                     horizon.waterConductivity.kSat = horizon.dbData.kSat;

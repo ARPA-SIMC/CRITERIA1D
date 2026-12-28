@@ -798,7 +798,7 @@ static const std::unordered_map<meteoVariable, std::string> variableStringMap =
         {dailyBIC, "Hydroclimatic balance (mm)"},
         {monthlyBIC, "Monthly hydroclimatic balance (mm)"},
 
-        {dailyWaterTableDepth, "Water table depth (mm)"},
+        {dailyWaterTableDepth, "Water table depth (m)"},
 
         {snowWaterEquivalent, "Snow water equivalent (mm)"},
         {snowFall, "Snow fall (mm)"},

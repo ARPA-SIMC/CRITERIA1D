@@ -450,6 +450,16 @@ bool loadSoil(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DS
                         + " " + QString::fromStdString(horizonError);
             }
         }
+        else if (! horizonError.empty())
+        {
+            // warning (not fatal)
+            if (! errorStr.isEmpty())
+                errorStr += "\n";
+
+            errorStr += "soil_code: " + soilCode
+                        + " horizon nr." + QString::number(mySoil.horizon[i].dbData.horizonNr)
+                        + " " + QString::fromStdString(horizonError);
+        }
     }
 
     // check total depth
