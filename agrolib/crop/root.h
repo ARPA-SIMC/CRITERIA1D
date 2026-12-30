@@ -10,7 +10,7 @@
     enum rootDistributionType {CYLINDRICAL_DISTRIBUTION, CARDIOID_DISTRIBUTION, GAMMA_DISTRIBUTION};
     constexpr int nrRootDistributionType = 3;
 
-    enum rootGrowthType {LINEAR, EXPONENTIAL, LOGISTIC};
+    enum rootGrowthType {LINEAR, LOGISTIC};
 
     /*!
      * \brief The Crit3DRoot class

@@ -96,12 +96,15 @@ bool loadCropParameters(const QSqlDatabase &dbCrop, const QString &idCrop, Crit3
 
     // THERMAL THRESHOLDS
     myCrop.thermalThreshold = readDouble("thermal_threshold");
+
     // missing upper threshold: no cut-off (see getDailyDegreeIncrease)
     myCrop.upperThermalThreshold = readDouble("upper_thermal_threshold");
+
     myCrop.degreeDaysIncrease = readDouble("degree_days_lai_increase");
     myCrop.degreeDaysDecrease = readDouble("degree_days_lai_decrease");
+
     // default: emergence at sowing
-    myCrop.degreeDaysEmergence = readDouble("degree_days_emergence");
+    myCrop.degreeDaysEmergence = readDouble("degree_days_emergence", 0);
 
     // ROOT
     myCrop.roots.rootShape = root::getRootDistributionType(readInt("root_shape"));

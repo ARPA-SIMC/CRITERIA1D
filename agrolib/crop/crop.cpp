@@ -623,7 +623,11 @@ bool Crit3DCrop::dailyUpdate(const Crit3DDate &myDate, double latitude, const st
 
         // update roots
         updateRootDepth(degreeDays, waterTableDepth);
-        root::computeRootDensity(this, soilLayers);
+        if (! root::computeRootDensity(this, soilLayers) && nrLayers > 1)
+        {
+            errorStr = "Error in computing root density for crop " + idCrop;
+            return false;
+        }
     }
 
     return true;
@@ -656,7 +660,12 @@ bool Crit3DCrop::restore(const Crit3DDate &myDate, double latitude, const std::v
 
         // update roots
         updateRootDepth(degreeDays, currentWaterTable);
-        root::computeRootDensity(this, soilLayers);
+
+        if (! root::computeRootDensity(this, soilLayers) && nrLayers > 1)
+        {
+            myError = "Error in computing root density for crop " + idCrop;
+            return false;
+        }
     }
 
     return true;
@@ -862,14 +871,18 @@ double Crit3DCrop::getMaxTranspiration(double ET0) const
 double Crit3DCrop::getCropWaterDeficit(const std::vector<soil::Crit1DLayer> &soilLayers)
 {
     //check
-    if (! isLiving) return NODATA;
-    if (roots.rootDepth <= roots.rootDepthMin) return NODATA;
-    if (roots.firstRootLayer == NODATA) return NODATA;
+    if (! isLiving)
+        return NODATA;
+    if (roots.rootDepth <= roots.rootDepthMin)
+        return NODATA;
+    if (roots.firstRootLayer == NODATA)
+        return NODATA;
 
     double waterDeficitSum = 0.0;
     for (int i = roots.firstRootLayer; i <= roots.lastRootLayer; i++)
     {
-        waterDeficitSum += soilLayers[unsigned(i)].FC - soilLayers[unsigned(i)].waterContent;
+        const double currentDeficit = std::max(0.0, soilLayers[i].FC - soilLayers[i].waterContent);
+        waterDeficitSum += currentDeficit;
     }
 
     return std::max(waterDeficitSum, 0.);
@@ -888,6 +901,12 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
     // initialize
     transpStressOnly = 0.0;                         // [mm] actual transpiration with only water scarsity stress
     transpExcessOnly = 0.0;                         // [mm] actual transpiration with only water surplus stress
+
+    const unsigned nrLayers = static_cast<unsigned>(soilLayers.size());
+
+    // initialize vectors
+    layerTranspiration.assign(nrLayers, 0.0);
+    isLayerStressed.assign(nrLayers, false);
 
     // checks
     if (idCrop.empty() || ! isLiving)
@@ -912,12 +931,6 @@ double Crit3DCrop::computeTranspiration(const double maxTranspiration, const std
 
     // water surplus stress [-]
     const double WSS = isWaterSurplusResistant() ? 0.0 : 0.5;
-
-    const unsigned nrLayers = static_cast<unsigned>(soilLayers.size());
-
-    // initialize vectors
-    layerTranspiration.assign(nrLayers, 0.0);
-    isLayerStressed.assign(nrLayers, false);
 
     for (int i = roots.firstRootLayer; i <= roots.lastRootLayer; ++i)
     {
@@ -1120,6 +1133,9 @@ bool Crit3DCrop::checkParameters(std::string &errorStr) const
     if (isMissing(LAIcurve_a) || isMissing(LAIcurve_b))
         addError("missing lai_curve_factor_a or lai_curve_factor_b");
 
+    if (type == TREE && (isMissing(LAIgrass) || LAIgrass < 0))
+        addError("lai_grass must be >= 0 for tree crops");
+
     // thermal parameters
     if (isMissing(thermalThreshold))
         addError("missing thermal_threshold");
@@ -1141,6 +1157,9 @@ bool Crit3DCrop::checkParameters(std::string &errorStr) const
 
         if (plantCycle == NODATA || plantCycle <= 0)
             addError("plant_cycle_max_duration must be > 0");
+
+        if (isMissing(degreeDaysEmergence) || degreeDaysEmergence < 0)
+            addError("degree_days_emergence must be >= 0 for sowing crops");
     }
 
     // roots

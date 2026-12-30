@@ -136,8 +136,7 @@ namespace root
     }
 
 
-    // [m]
-    // this function computes the roots rate of development
+    // computes the roots rate of development [m]
     double getRootLengthDD(const Crit3DRoot &myRoot, double currentDD, double emergenceDD)
     {
         // in order to avoid numerical divergences when calculating density through cardioid and gamma function
@@ -153,12 +152,12 @@ namespace root
             return 0.;
 
         // the logistic curve is defined only if degreeDaysRootGrowth > emergenceDD
-        // EXPONENTIAL is not implemented: linear growth is used
         const bool isLogistic = (myRoot.growth == LOGISTIC && myRoot.degreeDaysRootGrowth > emergenceDD);
 
         double currentRootLength;
         if (! isLogistic)
         {
+            // linear
             currentRootLength = maxRootLength * (currentDD / myRoot.degreeDaysRootGrowth);
         }
         else
@@ -175,25 +174,6 @@ namespace root
         }
 
         return std::clamp(currentRootLength, 0.0, maxRootLength);
-    }
-
-
-    int highestCommonFactor(int* vector, int vectorDim)
-    {
-        // highest common factor (hcf) amongst n integer numbers
-        int hcf = vector[0];
-        for (int j=0; j < vectorDim-1; j++)
-        {
-            int num1 = hcf;
-            int num2 = vector[j+1];
-
-            for(int i=1; i <= num1 || i <= num2; ++i)
-            {
-                if(num1%i==0 && num2%i==0)   /* Checking whether i is a factor of both number */
-                    hcf=i;
-            }
-        }
-        return hcf;
     }
 
 
@@ -371,6 +351,31 @@ namespace root
     }
 
 
+    /*!
+     * \brief getGammaThetaRatio
+     * scale parameter (theta) of the gamma distribution for a root length of 1 m:
+     * at most 1% of the distribution lies between 1 and 3 times the root length
+     * \param kappa    [-] shape parameter
+     * \return theta / rootLength [-]
+     */
+    static double getGammaThetaRatio(double kappa)
+    {
+        double mean = 0.5;
+        double theta, integralComplementary;
+        int iterations = 0;
+        do
+        {
+            theta = 0.4 * mean;
+            integralComplementary = incompleteGamma(kappa, 3.0 / theta) - incompleteGamma(kappa, 1.0 / theta);
+            mean *= 0.99;
+            iterations++;
+        }
+        while (integralComplementary > 0.01 && iterations < 1000);
+
+        return theta;
+    }
+
+
     bool computeRootDensity(Crit3DCrop* myCrop, const std::vector<soil::Crit1DLayer> &soilLayers)
     {
         // check soil
@@ -451,20 +456,7 @@ namespace root
         {
             // does not depend on rootLength: it is computed only once
             static constexpr double kappa = 2.5;
-            static const double thetaRatio = []()
-            {
-                double mean = 0.5, theta, integralComplementary;
-                int iterations = 0;
-                do
-                {
-                    theta = 0.4 * mean;
-                    integralComplementary = incompleteGamma(kappa, 3.0 / theta) - incompleteGamma(kappa, 1.0 / theta);
-                    mean *= 0.99;
-                    iterations++;
-                }
-                while (integralComplementary > 0.01 && iterations < 1000);
-                return theta;
-            }();
+            static const double thetaRatio = getGammaThetaRatio(kappa);
 
             const double rootLength = myCrop->roots.currentRootLength;
             const double theta = thetaRatio * rootLength;
@@ -521,13 +513,14 @@ namespace root
     bool computeRootDensity3D(Crit3DCrop &myCrop, const soil::Crit3DSoil &currentSoil, unsigned int nrLayers,
                               const std::vector<double> &layerDepth, const std::vector<double> &layerThickness)
     {
+        // initialize root density
+        myCrop.roots.rootDensity.assign(nrLayers, 0.0);
+        myCrop.roots.firstRootLayer = int(NODATA);
+        myCrop.roots.lastRootLayer = int(NODATA);
+
         // check soil
-        if (nrLayers <= 1)
-        {
-            myCrop.roots.firstRootLayer = int(NODATA);
-            myCrop.roots.lastRootLayer = int(NODATA);
+        if (nrLayers <= 1 || currentSoil.totalDepth <= 0)
             return false;
-        }
 
         // check vector size
         if (layerDepth.size() < nrLayers ||
@@ -536,77 +529,93 @@ namespace root
             return false;
         }
 
-        // initialize root density
-        myCrop.roots.rootDensity.assign(nrLayers, 0.0);
-        myCrop.roots.firstRootLayer = int(NODATA);
-        myCrop.roots.lastRootLayer = int(NODATA);
-
         if (myCrop.roots.currentRootLength <= 0 )
             return true;
 
-        // TODO Gamma distribution (local copy: the crop parameter is not modified)
-        rootDistributionType rootShape = myCrop.roots.rootShape;
-        if (rootShape == GAMMA_DISTRIBUTION)
-        {
-            rootShape = CARDIOID_DISTRIBUTION;
-        }
-
-        const int nrAtoms = int(currentSoil.totalDepth * 100) + 1;
-        const double oneCm = 0.01;                  // [m]
-        const double minimumThickness = oneCm;      // [m]
-
-        int numberOfRootedLayers, numberOfTopUnrootedLayers;
-        numberOfTopUnrootedLayers = int(round(myCrop.roots.rootDepthMin / minimumThickness));
-        numberOfRootedLayers = int(round(std::min(myCrop.roots.currentRootLength, currentSoil.totalDepth) / minimumThickness));
-
-        // roots are still too short
-        if (numberOfRootedLayers == 0)
-            return true;
-
-        // initialize thin layers density
-        std::vector<double> densityThinLayers(nrAtoms, 0.0);
-
-        // check nr of thin layers
-        if ((numberOfTopUnrootedLayers + numberOfRootedLayers) > nrAtoms)
-        {
-            numberOfRootedLayers = nrAtoms - numberOfTopUnrootedLayers;
-        }
-
-        // rootDepthMin is deeper than the soil profile: no roots
-        if (numberOfRootedLayers <= 0)
-            return true;
-
-        if (rootShape == CARDIOID_DISTRIBUTION)
-        {
-            if (! cardioidDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
-                                      numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
-                return false;
-        }
-        else if (rootShape == CYLINDRICAL_DISTRIBUTION)
-        {
-            if (! cylindricalDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
-                                         numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
-                return false;
-        }
-
-        // each atom (1 cm) is assigned to the layer containing its centre
-        // layers are sorted by depth: a single pass on atoms and layers (linear)
         double rootDensitySum = 0.0;                            // [-]
-        unsigned int iLayer = 0;
-        for (int atom = 0; atom < nrAtoms; ++atom)
+
+        if (myCrop.roots.rootShape == GAMMA_DISTRIBUTION)
         {
-            const double atomCentre = (atom + 0.5) * oneCm;     // [m]
+            const double rootLength = std::min(myCrop.roots.currentRootLength,
+                                               currentSoil.totalDepth - myCrop.roots.rootDepthMin);
+            if (rootLength <= 0.0)
+                return true;
 
-            while (iLayer < nrLayers && atomCentre > layerDepth[iLayer] + layerThickness[iLayer] * 0.5)
-                ++iLayer;
+            static constexpr double kappa = 2.5;
+            static const double thetaRatio = getGammaThetaRatio(kappa);
+            static const double norm = incompleteGamma(kappa, 1.0 / thetaRatio);
 
-            if (iLayer == nrLayers)
-                break;                                          // below the last layer
-
-            if (atomCentre >= layerDepth[iLayer] - layerThickness[iLayer] * 0.5)
+            const double theta = thetaRatio * rootLength;
+            for (unsigned int i = 1; i < nrLayers; ++i)
             {
-                myCrop.roots.rootDensity[iLayer] += densityThinLayers[atom];
-                rootDensitySum += densityThinLayers[atom];
+                const double top = std::max(0.0, layerDepth[i] - layerThickness[i] * 0.5 - myCrop.roots.rootDepthMin);
+                const double bottom = std::min(rootLength, layerDepth[i] + layerThickness[i] * 0.5 - myCrop.roots.rootDepthMin);
+                if (bottom > top)
+                {
+                    myCrop.roots.rootDensity[i] = (incompleteGamma(kappa, bottom / theta)
+                                                   - incompleteGamma(kappa, top / theta)) / norm;
+                    rootDensitySum += myCrop.roots.rootDensity[i];
+                }
+            }
+        }
+        else
+        {
+            const int nrAtoms = int(currentSoil.totalDepth * 100) + 1;
+            const double oneCm = 0.01;                  // [m]
+            const double minimumThickness = oneCm;      // [m]
+
+            int numberOfRootedLayers, numberOfTopUnrootedLayers;
+            numberOfTopUnrootedLayers = int(round(myCrop.roots.rootDepthMin / minimumThickness));
+            numberOfRootedLayers = int(round(std::min(myCrop.roots.currentRootLength, currentSoil.totalDepth) / minimumThickness));
+
+            // roots are still too short
+            if (numberOfRootedLayers == 0)
+                return true;
+
+            // initialize thin layers density
+            std::vector<double> densityThinLayers(nrAtoms, 0.0);
+
+            // check nr of thin layers
+            if ((numberOfTopUnrootedLayers + numberOfRootedLayers) > nrAtoms)
+            {
+                numberOfRootedLayers = nrAtoms - numberOfTopUnrootedLayers;
+            }
+
+            // rootDepthMin is deeper than the soil profile: no roots
+            if (numberOfRootedLayers <= 0)
+                return true;
+
+            if (myCrop.roots.rootShape == CARDIOID_DISTRIBUTION)
+            {
+                if (! cardioidDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
+                                          numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
+                    return false;
+            }
+            else if (myCrop.roots.rootShape == CYLINDRICAL_DISTRIBUTION)
+            {
+                if (! cylindricalDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
+                                             numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
+                    return false;
+            }
+
+            // each atom (1 cm) is assigned to the layer containing its centre
+            // layers are sorted by depth: a single pass on atoms and layers (linear)
+            unsigned int iLayer = 0;
+            for (int atom = 0; atom < nrAtoms; ++atom)
+            {
+                const double atomCentre = (atom + 0.5) * oneCm;     // [m]
+
+                while (iLayer < nrLayers && atomCentre > layerDepth[iLayer] + layerThickness[iLayer] * 0.5)
+                    ++iLayer;
+
+                if (iLayer == nrLayers)
+                    break;                                          // below the last layer
+
+                if (atomCentre >= layerDepth[iLayer] - layerThickness[iLayer] * 0.5)
+                {
+                    myCrop.roots.rootDensity[iLayer] += densityThinLayers[atom];
+                    rootDensitySum += densityThinLayers[atom];
+                }
             }
         }
 
@@ -617,10 +626,15 @@ namespace root
         for (unsigned int l=0 ; l < nrLayers; l++)
         {
             int horIndex = currentSoil.getHorizonIndex(layerDepth[l]);
-            if (horIndex != int(NODATA))
+            if (horIndex != (int)NODATA)
             {
                 myCrop.roots.rootDensity[l] *= currentSoil.horizon[horIndex].getSoilFraction();
                 rootDensitySumSubset += myCrop.roots.rootDensity[l];
+            }
+            else
+            {
+                // layer centre below the soil bottom: no roots
+                myCrop.roots.rootDensity[l] = 0.0;
             }
         }
 
@@ -652,5 +666,6 @@ namespace root
 
         return true;
     }
+
 }
 

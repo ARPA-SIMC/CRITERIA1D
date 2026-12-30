@@ -86,6 +86,7 @@
             double thetaR;                  /*!<  [m3 m-3] residual volumetric water content */
             double thetaS;                  /*!<  [m3 m-3] volumetric water content at saturation */
             double refThetaS;               /*!<  [m3 m-3] reference volumetric water content at saturation */
+            bool isRestricted;
 
             Crit3DVanGenuchten();
         };
@@ -320,13 +321,15 @@
         double estimateOrganicMatter(double upperDepth);
         double estimateParticleDensity(double organicMatter);
         double estimateBulkDensity(const Crit3DHorizon &horizon, double totalPorosity);
-        double estimateSaturatedConductivity(const Crit3DHorizon &horizon, double totalPorosity);
+        double estimateSaturatedConductivity(const Crit3DHorizon &horizon, double thetaSat);
         double estimateTotalPorosity(const Crit3DHorizon &horizon, double bulkDensity);
 
 
         // ---------------------------------------------------------------
         // Horizon setup and fitting
         // ---------------------------------------------------------------
+
+        void updateMualemParameters(Crit3DHorizon &horizon);
 
         bool setHorizon(Crit3DHorizon &horizon, const std::vector<Crit3DTextureClass> &textureClassList,
                         const std::vector<Crit3DGeotechnicsClass> &geotechnicsClassList,

@@ -117,9 +117,12 @@ namespace soil
         m = NODATA;
         he = NODATA;
         sc = NODATA;
+
         thetaR = NODATA;
         thetaS = NODATA;
         refThetaS = NODATA;
+
+        isRestricted = true;
     }
 
     Crit3DGeotechnicsClass::Crit3DGeotechnicsClass()
@@ -681,33 +684,34 @@ namespace soil
 
 
     /*!
-    * \brief estimate saturated hydraulic conductivity [cm day-1] from saturated water content [m3 m-3],
-    * scaling the reference kSat with Assouline (2006), assuming constant particle density
-    * \return kSat, or NODATA if inputs are missing or invalid
-    */
-    double estimateSaturatedConductivity(const Crit3DHorizon &horizon, double totalPorosity)
+     * \brief estimateSaturatedConductivity
+     * estimate saturated hydraulic conductivity [cm day-1] from saturated water content [m3 m-3],
+     * scaling the reference kSat with Assouline (2006), assuming constant particle density
+     * \return kSat [cm day-1], or NODATA if inputs are missing or invalid
+     */
+    double estimateSaturatedConductivity(const Crit3DHorizon &horizon, double thetaSat)
     {
         constexpr double MIN_KSAT_RATIO = 0.01;             // cap on empirical decrease [-]
         constexpr double MAX_KSAT_RATIO = 50.0;             // cap on empirical increase [-]
 
-        if (isEqual(totalPorosity, NODATA) || totalPorosity <= 0.0)
+        if (isEqual(thetaSat, NODATA) || thetaSat <= 0.0)
             return NODATA;
 
         const double refKSat = horizon.waterConductivity.kSat;               // [cm day-1]
         if (isEqual(refKSat, NODATA) || refKSat <= 0.0)
             return NODATA;
 
-        // reference porosity: must correspond to the state at which refKSat is defined
-        double refTotalPorosity = horizon.vanGenuchten.refThetaS;            // [m3 m-3]
-        if (isEqual(refTotalPorosity, NODATA) || refTotalPorosity <= 0.0)
+        // reference thetaSat: must correspond to the state at which refKSat is defined
+        const double refThetaSat = horizon.vanGenuchten.refThetaS;           // [m3 m-3]
+        if (isEqual(refThetaSat, NODATA) || refThetaSat <= 0.0)
             return NODATA;
 
         const double delta = getAssoulineDelta(horizon.texture.classUSDA);   // [-]
         if (isEqual(delta, NODATA))
             return NODATA;
 
-        totalPorosity = std::clamp(totalPorosity / (1. - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
-        refTotalPorosity = std::clamp(refTotalPorosity / (1. - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
+        const double totalPorosity = std::clamp(thetaSat / (1.0 - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
+        const double refTotalPorosity = std::clamp(refThetaSat / (1.0 - TRAPPED_AIR_FRACTION), MIN_POROSITY, MAX_POROSITY);
 
         // n_c / n
         const double porosityRatio = totalPorosity / refTotalPorosity;
@@ -918,20 +922,24 @@ namespace soil
      * \brief Compute degree of saturation from signed water potential
      * \brief using modified Van Genuchten model
      * \param signPsi water potential       [kPa]
-     * \param horizon
      * \return degree of saturation         [-]
      */
     double degreeOfSaturationFromSignPsi(double signPsi, const Crit3DHorizon &horizon)
     {
+        const Crit3DVanGenuchten &vg = horizon.vanGenuchten;
+        if (isEqual(vg.he, NODATA) || isEqual(vg.alpha, NODATA) || isEqual(vg.n, NODATA)
+            || isEqual(vg.m, NODATA) || isEqual(vg.sc, NODATA) || vg.sc <= 0.0)
+            return NODATA;
+
         if (signPsi >= 0.0)
             return 1.0;
 
         const double psi = std::fabs(signPsi);
-        if (psi <=  horizon.vanGenuchten.he)
+        if (psi <= vg.he)
             return 1.0;
 
-        const double degreeOfSaturation = pow(1.0 + pow(horizon.vanGenuchten.alpha * psi, horizon.vanGenuchten.n),
-                        - horizon.vanGenuchten.m) / horizon.vanGenuchten.sc;
+        const double degreeOfSaturation =
+            std::pow(1.0 + std::pow(vg.alpha * psi, vg.n), -vg.m) / vg.sc;
 
         return std::clamp(degreeOfSaturation, 0.0, 1.0);
     }
@@ -944,11 +952,16 @@ namespace soil
      * \return volumetric water content     [m3 m-3]
      */
     double thetaFromSignPsi(double signPsi, const Crit3DHorizon &horizon)
-    {     
-        const double Se = degreeOfSaturationFromSignPsi(signPsi, horizon);      // [-]
+    {
+        if (isEqual(horizon.vanGenuchten.thetaS, NODATA) ||
+            isEqual(horizon.vanGenuchten.thetaR, NODATA))
+            return NODATA;
 
-        const double theta = Se * (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR) + horizon.vanGenuchten.thetaR;
-        return theta;
+        const double Se = degreeOfSaturationFromSignPsi(signPsi, horizon);      // [-]
+        if (isEqual(Se, NODATA))
+            return NODATA;
+
+        return Se * (horizon.vanGenuchten.thetaS - horizon.vanGenuchten.thetaR) + horizon.vanGenuchten.thetaR;
     }
 
 
@@ -975,7 +988,7 @@ namespace soil
         const double sc = horizon.vanGenuchten.sc;
 
         double relativeTerm;
-        if (std::fabs(m - (1. - 1. / n)) < EPSILON)
+        if (horizon.vanGenuchten.isRestricted)
         {
             // restricted case: closed form
             const double numerator = 1.0 - std::pow(1.0 - std::pow(Se * sc, 1.0 / m), m);
@@ -989,7 +1002,10 @@ namespace soil
             relativeTerm = numerator / horizon.waterConductivity.denominator_free;
         }
 
-        return horizon.waterConductivity.kSat * std::pow(Se, horizon.waterConductivity.l) * std::pow(relativeTerm, 2.0);
+        if (horizon.waterConductivity.l == 0.5)
+            return horizon.waterConductivity.kSat * std::sqrt(Se) * relativeTerm * relativeTerm;
+        else
+            return horizon.waterConductivity.kSat * std::pow(Se, horizon.waterConductivity.l) * relativeTerm * relativeTerm;
     }
 
 
@@ -1001,9 +1017,8 @@ namespace soil
      */
     double waterConductivityFromSignPsi(double signPsi, const Crit3DHorizon &horizon)
     {
-        double theta = soil::thetaFromSignPsi(signPsi, horizon);
-        double degreeOfSaturation = degreeOfSatFromTheta(theta, horizon);
-        return waterConductivity(degreeOfSaturation, horizon);
+        const double Se = degreeOfSaturationFromSignPsi(signPsi, horizon);
+        return waterConductivity(Se, horizon);
     }
 
 
@@ -1068,6 +1083,8 @@ namespace soil
      */
     double Crit1DLayer::getDegreeOfSaturation() const
     {
+        if (horizonPtr == nullptr)
+            return NODATA;
         double theta = getVolumetricWaterContent();
         return degreeOfSatFromTheta(theta, *horizonPtr);
     }
@@ -1079,6 +1096,8 @@ namespace soil
      */
     double Crit1DLayer::getWaterPotential() const
     {
+        if (horizonPtr == nullptr)
+            return NODATA;
         double theta = getVolumetricWaterContent();
         return psiFromTheta(theta, *horizonPtr);
     }
@@ -1090,9 +1109,10 @@ namespace soil
      */
     double Crit1DLayer::getWaterConductivity() const
     {
-        double theta = getVolumetricWaterContent();
-        double degreeOfSaturation = degreeOfSatFromTheta(theta, *horizonPtr);
-        return waterConductivity(degreeOfSaturation, *horizonPtr);
+        if (horizonPtr == nullptr)
+            return NODATA;
+        const double Se = getDegreeOfSaturation();
+        return waterConductivity(Se, *horizonPtr);
     }
 
 
@@ -1364,20 +1384,8 @@ namespace soil
             }
         }
 
-        // Mualem denominators (always, after optional fitting)
-        const double m = horizon.vanGenuchten.m;
-        const double n = horizon.vanGenuchten.n;
-        const double sc = horizon.vanGenuchten.sc;
-        const double Y = std::pow(sc, 1. / m);
-
-        horizon.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - Y, m);
-
-        const double p = m + 1. / n;
-        const double q = 1. - 1. / n;
-        if (Y >= 1.0 - EPSILON && q > 0.)
-            horizon.waterConductivity.denominator_free = std::tgamma(p) * std::tgamma(q) / std::tgamma(p + q);   // complete beta
-        else
-            horizon.waterConductivity.denominator_free = interpolation::mualemIntegral(Y, p, n);
+        // Mualem denominators
+        updateMualemParameters(horizon);
 
         // Ksat = saturated water conductivity [cm day-1]
         double refKSat = soil::estimateSaturatedConductivity(horizon, horizon.vanGenuchten.thetaS);
@@ -1452,9 +1460,28 @@ namespace soil
     }
 
 
+    void updateMualemParameters(Crit3DHorizon &horizon)
+    {
+        const double m  = horizon.vanGenuchten.m;
+        const double n  = horizon.vanGenuchten.n;
+        const double sc = horizon.vanGenuchten.sc;
+        const double Y  = std::pow(sc, 1.0 / m);
+
+        horizon.vanGenuchten.isRestricted = (std::fabs(m - (1.0 - 1.0 / n)) < EPSILON);
+        horizon.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - Y, m);
+
+        const double p = m + 1.0 / n;
+        const double q = 1.0 - 1.0 / n;
+        if (Y >= 1.0 - EPSILON && q > 0.0)
+            horizon.waterConductivity.denominator_free = std::tgamma(p) * std::tgamma(q) / std::tgamma(p + q);
+        else
+            horizon.waterConductivity.denominator_free = interpolation::mualemIntegral(Y, p, n);
+    }
+
+
     /*!
-     * \brief fit water retention curve of the horizon
-     * \brief using data in water_retention table in soil db
+     * \brief fittingWaterRetentionCurve
+     * fit water retention curve of the horizon using data in water_retention table (db soil)
      * \return true if success, false otherwise
      */
     bool fittingWaterRetentionCurve(Crit3DHorizon &horizon, const Crit3DFittingOptions &fittingOptions)
@@ -1488,7 +1515,6 @@ namespace soil
         // set nr parameters
         int functionCode;
         unsigned int nrParameters;
-
         if (fittingOptions.mRestriction)
         {
             functionCode = FUNCTION_CODE_MODIFIED_VAN_GENUCHTEN_RESTRICTED;
@@ -1534,18 +1560,19 @@ namespace soil
         std::vector<double> pmax(nrParameters, NODATA);
         std::vector<double> pdelta(nrParameters, NODATA);
 
-        // water content at saturation [m3 m-3]
-        param[0] = horizon.vanGenuchten.thetaS;
-        pmin[0] = horizon.vanGenuchten.thetaR;
-        pmax[0] = 1;
+        const double thetaMid = std::clamp(thetaMax * 0.5, 0.1, 0.25);
 
         // water content residual [m3 m-3]
-        param[1] = horizon.vanGenuchten.thetaR;
-        pmin[1] = 0;
-        pmax[1] = std::max(0.1, horizon.vanGenuchten.thetaR * 2);
+        pmin[1] = 0.0;
+        pmax[1] = std::min(thetaMid, std::max(0.1, horizon.vanGenuchten.thetaR * 2.0));
+        param[1] = std::clamp(horizon.vanGenuchten.thetaR, pmin[1], pmax[1]);
+
+        // water content at saturation [m3 m-3]
+        pmin[0] = std::max(pmax[1] + 0.01, thetaMax * 0.8);
+        pmax[0] = 1.0;
+        param[0] = std::clamp(horizon.vanGenuchten.thetaS, pmin[0], pmax[0]);
 
         // air entry [kPa]
-        param[2] = horizon.vanGenuchten.he;
         if (fittingOptions.airEntryFixed)
         {
             pmin[2] = horizon.vanGenuchten.he;
@@ -1580,24 +1607,20 @@ namespace soil
             pmin[2] = heMin;
             pmax[2] = heMax;
         }
+        param[2] = std::clamp(horizon.vanGenuchten.he, pmin[2], pmax[2]);
 
         // Van Genuchten alpha parameter [kPa-1]
-        param[3] = horizon.vanGenuchten.alpha;
         pmin[3] = 0.01;
         pmax[3] = 10;
+        param[3] = std::clamp(horizon.vanGenuchten.alpha, pmin[3], pmax[3]);
 
         // Van Genuchten n parameter [-]
-        param[4] = horizon.vanGenuchten.n;
-        if (fittingOptions.mRestriction)
-        {
-            pmin[4] = 1.0001;
-            pmax[4] = 10;
-        }
-        else
-        {
-            pmin[4] = 0.01;
-            pmax[4] = 10;
+        pmin[4] = 1.0001;
+        pmax[4] = 10;
+        param[4] = std::clamp(horizon.vanGenuchten.n, pmin[4], pmax[4]);
 
+        if (! fittingOptions.mRestriction)
+        {
             // Van Genuchten m parameter (restricted: 1-1/n) [-]
             param[5] = horizon.vanGenuchten.m;
             pmin[5] = 0.01;
@@ -1617,21 +1640,18 @@ namespace soil
         // assign parameters
         horizon.vanGenuchten.thetaS = param[0];
         horizon.vanGenuchten.thetaR = param[1];
+        horizon.vanGenuchten.he     = param[2];
+        horizon.vanGenuchten.alpha  = param[3];
+        horizon.vanGenuchten.n      = param[4];
+        horizon.vanGenuchten.m      = fittingOptions.mRestriction
+                                     ? (1.0 - 1.0 / horizon.vanGenuchten.n)
+                                     : param[5];
 
-        horizon.vanGenuchten.he = param[2];
-        horizon.vanGenuchten.alpha = param[3];
-        horizon.vanGenuchten.n = param[4];
+        horizon.vanGenuchten.sc = std::pow(
+            1.0 + std::pow(horizon.vanGenuchten.alpha * horizon.vanGenuchten.he, horizon.vanGenuchten.n),
+            -horizon.vanGenuchten.m);
 
-        if (fittingOptions.mRestriction)
-        {
-            horizon.vanGenuchten.m = 1 - 1 / horizon.vanGenuchten.n;
-        }
-        else
-        {
-            horizon.vanGenuchten.m = param[5];
-        }
-
-        horizon.vanGenuchten.sc = pow(1 + pow(horizon.vanGenuchten.alpha * horizon.vanGenuchten.he, horizon.vanGenuchten.n), -horizon.vanGenuchten.m);
+        updateMualemParameters(horizon);
 
         return true;
     }
