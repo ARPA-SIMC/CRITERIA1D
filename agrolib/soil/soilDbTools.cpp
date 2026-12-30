@@ -5,7 +5,7 @@
 #include "utilities.h"
 #include "furtherMathFunctions.h"
 
-#include <math.h>
+#include <cmath>
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -23,21 +23,33 @@ bool openDbSoil(const QString &dbSoilName, QSqlDatabase &dbSoil, QString &errorS
         return false;
     }
 
-    dbSoil = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
+    const QString connectionName = QUuid::createUuid().toString();
+    dbSoil = QSqlDatabase::addDatabase("QSQLITE", connectionName);
     dbSoil.setDatabaseName(dbSoilName);
 
     if (! dbSoil.open())
     {
-       errorStr = "Connection with database fail";
-       return false;
+        errorStr = "Connection with database fail";
+        dbSoil = QSqlDatabase();
+        QSqlDatabase::removeDatabase(connectionName);
+        return false;
     }
 
     return true;
 }
 
 
-bool loadGeotechnicsParameters(const QSqlDatabase &dbSoil, std::vector<soil::Crit3DGeotechnicsClass> &geotechnicsClassList, QString &errorStr)
+bool loadGeotechnicsParameters(const QSqlDatabase &dbSoil,
+                               std::vector<soil::Crit3DGeotechnicsClass> &geotechnicsClassList,
+                               QString &errorStr)
 {
+    constexpr int expectedClasses = 18;
+    if (geotechnicsClassList.size() <= expectedClasses)
+    {
+        errorStr = "Geotechnics class list is too small (19 elements required for 1..18 indexing).";
+        return false;
+    }
+
     QString queryString = "SELECT id_class, effective_cohesion, friction_angle FROM geotechnics ORDER BY id_class";
     QSqlQuery query(dbSoil);
 
@@ -47,15 +59,14 @@ bool loadGeotechnicsParameters(const QSqlDatabase &dbSoil, std::vector<soil::Cri
         return false;
     }
 
-    query.last();
-    int tableSize = query.at() + 1;     // SQLITE doesn't support SIZE
-
-    if (tableSize == 0)
+    if (! query.last())
     {
         errorStr = "Table geotechnics: missing data.";
         return false;
     }
-    else if (tableSize != 18)
+
+    int tableSize = query.at() + 1;     // SQLITE doesn't support SIZE
+    if (tableSize != expectedClasses)
     {
         errorStr = "Table geotechnics: wrong number of soil classes (must be 18).";
         return false;
@@ -64,9 +75,9 @@ bool loadGeotechnicsParameters(const QSqlDatabase &dbSoil, std::vector<soil::Cri
     query.first();
     do
     {
-        bool isOk;
+        bool isOk = false;
         int id = query.value("id_class").toInt(&isOk);
-        if (! isOk)
+        if (! isOk || id < 1 || id >= static_cast<int>(geotechnicsClassList.size()))
         {
             errorStr = "Table geotechnics: \nWrong id_class: " + query.value("id_class").toString();
             return false;
@@ -87,10 +98,10 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
 {
     constexpr int expectedTextureClasses = 12;
 
-    // check textureClassList
-    if (textureClassList.size() < expectedTextureClasses)
+    // 1-based indexing [1..12] requires size >= 13
+    if (textureClassList.size() <= expectedTextureClasses)
     {
-        errorStr = "Texture class list is too small (12 classes required)";
+        errorStr = "Texture class list is too small (13 elements required for 1..12 indexing)";
         return false;
     }
 
@@ -139,7 +150,7 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
             return false;
         }
 
-        if (id < 0 || id >= static_cast<int>(textureClassList.size()))
+        if (id < 1 || id >= static_cast<int>(textureClassList.size()))
         {
             errorStr = "Table van_genuchten:\nInvalid texture ID: "
                        + QString::number(id);
@@ -180,6 +191,7 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
         // (fixed) m = 1 - 1/n
         const double m = 1. - 1. / n;
         texture.vanGenuchten.m = m;
+        texture.vanGenuchten.isRestricted = true;
 
         // correction factor for air entry pressure
         texture.vanGenuchten.sc = std::pow(1.0 + std::pow(alpha * he, n), -texture.vanGenuchten.m);
@@ -193,9 +205,14 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
         texture.waterConductivity.kSat = query.value(7).toDouble();
         texture.waterConductivity.l = query.value(8).toDouble();
 
+        const double Y = std::pow(texture.vanGenuchten.sc, 1.0 / m);
         const double p = m + 1. / n;
-        texture.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - std::pow(texture.vanGenuchten.sc, 1.0 / m), m);
-        texture.waterConductivity.denominator_free = interpolation::mualemIntegral(std::pow(texture.vanGenuchten.sc, 1. / m), p, n);
+        const double q = 1. - 1. / n;
+        texture.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - Y, m);
+        if (Y >= 1.0 - EPSILON && q > 0.0)
+            texture.waterConductivity.denominator_free = std::tgamma(p) * std::tgamma(q) / std::tgamma(p + q);
+        else
+            texture.waterConductivity.denominator_free = interpolation::mualemIntegral(Y, p, n);
     }
     while (query.next());
 
@@ -203,40 +220,62 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
 }
 
 
-bool loadDriessenParameters(const QSqlDatabase &dbSoil, std::vector<soil::Crit3DTextureClass> &textureClassList, QString &errorStr)
+bool loadDriessenParameters(const QSqlDatabase &dbSoil,
+                            std::vector<soil::Crit3DTextureClass> &textureClassList,
+                            QString &errorStr)
 {
+    constexpr int expectedTextureClasses = 12;
+    if (textureClassList.size() <= expectedTextureClasses)
+    {
+        errorStr = "Texture class list is too small (13 elements required for 1..12 indexing)";
+        return false;
+    }
+
     QString queryString = "SELECT id_texture, k_sat, grav_conductivity, max_sorptivity";
     queryString += " FROM driessen ORDER BY id_texture";
 
-    QSqlQuery query = dbSoil.exec(queryString);
-    query.last();
-    int tableSize = query.at() + 1;     //SQLITE doesn't support SIZE
-
-    if (tableSize == 0)
+    QSqlQuery query(dbSoil);
+    if (! query.exec(queryString))
     {
         errorStr = "Table soil_driessen\n" + query.lastError().text();
         return false;
     }
-    else if (tableSize != 12)
+
+    if (! query.last())
+    {
+        errorStr = "Table soil_driessen is empty";
+        return false;
+    }
+
+    int tableSize = query.at() + 1;     // SQLITE doesn't support SIZE
+    if (tableSize != expectedTextureClasses)
     {
         errorStr = "Table soil_driessen: wrong number of soil textures (must be 12)";
         return false;
     }
 
-    //read values
-    int id, j;
+    // read values
     float myValue;
     query.first();
     do
     {
-        id = query.value(0).toInt();
-        //check data
-        for (j = 0; j <= 3; j++)
+        bool isOk = false;
+        int id = query.value(0).toInt(&isOk);
+        if (! isOk || id < 1 || id >= static_cast<int>(textureClassList.size()))
+        {
+            errorStr = "Table soil_driessen: invalid texture ID: " + query.value(0).toString();
+            return false;
+        }
+
+        // check data
+        for (int j = 0; j <= 3; j++)
+        {
             if (! getValue(query.value(j), &myValue))
             {
                 errorStr = "Table soil_driessen: missing data in soil texture:" + QString::number(id);
                 return false;
             }
+        }
 
         textureClassList[id].Driessen.k0 = query.value("k_sat").toDouble();
         textureClassList[id].Driessen.gravConductivity = query.value("grav_conductivity").toDouble();
@@ -257,10 +296,10 @@ bool loadSoilInfo(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
     }
 
     QSqlQuery qry(dbSoil);
-    qry.prepare( "SELECT * FROM soils WHERE soil_code = :soil_code");
+    qry.prepare("SELECT * FROM soils WHERE soil_code = :soil_code");
     qry.bindValue(":soil_code", soilCode);
 
-    if( !qry.exec() )
+    if (! qry.exec())
     {
         errorStr = qry.lastError().text();
         return false;
@@ -277,7 +316,7 @@ bool loadSoilInfo(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
         }
         else
         {
-            errorStr = "soilCode not found: " + soilCode ;
+            errorStr = "soilCode not found: " + soilCode;
             return false;
         }
     }
@@ -286,30 +325,31 @@ bool loadSoilInfo(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
 
 bool loadSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DSoil &mySoil, QString &errorStr)
 {
-    QString queryString = "SELECT * FROM horizons ";
-    queryString += "WHERE soil_code='" + soilCode + "' ORDER BY horizon_nr";
+    QSqlQuery query(dbSoil);
+    query.prepare("SELECT * FROM horizons WHERE soil_code = :soil_code ORDER BY horizon_nr");
+    query.bindValue(":soil_code", soilCode);
 
-    QSqlQuery query = dbSoil.exec(queryString);
-    query.last();
-
-    if (! query.isValid())
+    if (! query.exec())
     {
-        if (query.lastError().type() != QSqlError::NoError)
-        {
-            errorStr = "dbSoil error: "+ query.lastError().text();
-            return false;
-        }
-        else
-        {
-            // missing data
-            mySoil.initialize(soilCode.toStdString(), 0);
-            errorStr = "soil_code:" + soilCode + " has no horizons.";
-            return false;
-        }
+        errorStr = "dbSoil error: " + query.lastError().text();
+        return false;
+    }
+
+    if (! query.last())
+    {
+        // missing data
+        mySoil.initialize(soilCode.toStdString(), 0);
+        errorStr = "soil_code:" + soilCode + " has no horizons.";
+        return false;
     }
 
     int nrHorizons = query.at() + 1;     // SQLITE doesn't support SIZE
     mySoil.initialize(soilCode.toStdString(), nrHorizons);
+
+    // NEW fields for slope stability, not present in old databases
+    const QList<QString> fieldList = getFields(query);
+    const bool hasCohesion = fieldList.contains("effective_cohesion");
+    const bool hasFriction = fieldList.contains("friction_angle");
 
     unsigned int i = 0;
     double sand, silt, clay;
@@ -360,17 +400,13 @@ bool loadSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
         getValue(query.value("k_sat"), &ksat);
         mySoil.horizon[i].dbData.kSat = ksat;
 
-        // NEW fields for slope stability, not present in old databases
-        QList<QString> fieldList = getFields(query);
-
         double value = NODATA;
-        if (fieldList.contains("effective_cohesion"))
-            if(getValue(query.value("effective_cohesion"), &value))
-                mySoil.horizon[i].dbData.effectiveCohesion = value;
+        if (hasCohesion && getValue(query.value("effective_cohesion"), &value))
+            mySoil.horizon[i].dbData.effectiveCohesion = value;
 
-        if (fieldList.contains("friction_angle"))
-            if(getValue(query.value("friction_angle"), &value))
-                mySoil.horizon[i].dbData.frictionAngle = value;
+        value = NODATA;
+        if (hasFriction && getValue(query.value("friction_angle"), &value))
+            mySoil.horizon[i].dbData.frictionAngle = value;
 
         i++;
 
@@ -379,13 +415,10 @@ bool loadSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
     query.clear();
 
     // Read water retention data
-    queryString = "SELECT * FROM water_retention ";
-    queryString += "WHERE soil_code='" + soilCode + "' ORDER BY horizon_nr, water_potential";
-    query = dbSoil.exec(queryString);
-
-    query.last();
-    int nrData = query.at() + 1;     //SQLITE doesn't support SIZE
-    if (nrData <= 0) return true;
+    query.prepare("SELECT * FROM water_retention WHERE soil_code = :soil_code ORDER BY horizon_nr, water_potential");
+    query.bindValue(":soil_code", soilCode);
+    if (! query.exec() || ! query.last())
+        return true;
 
     soil::Crit3DWaterRetention waterRetention;
     query.first();
@@ -395,10 +428,10 @@ bool loadSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Cri
         if (horizonNr > 0 && horizonNr <= mySoil.nrHorizons())
         {
             // water_potential must be positive
-            waterRetention.water_potential = query.value("water_potential").toDouble();  // [kPa]
-            waterRetention.water_content = query.value("water_content").toDouble();      // [m3 m-3]
+            waterRetention.water_potential = std::fabs(query.value("water_potential").toDouble());  // [kPa]
+            waterRetention.water_content = query.value("water_content").toDouble();                 // [m3 m-3]
 
-            i = horizonNr-1;
+            i = horizonNr - 1;
             mySoil.horizon[i].dbData.waterRetention.push_back(waterRetention);
         }
     } while(query.next());
@@ -446,8 +479,8 @@ bool loadSoil(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DS
             if (horizonError != "")
             {
                 errorStr += "soil_code: " + soilCode
-                        + " horizon nr." + QString::number(mySoil.horizon[i].dbData.horizonNr)
-                        + " " + QString::fromStdString(horizonError);
+                            + " horizon nr." + QString::number(mySoil.horizon[i].dbData.horizonNr)
+                            + " " + QString::fromStdString(horizonError);
             }
         }
         else if (! horizonError.empty())
@@ -495,46 +528,57 @@ bool loadSoil(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DS
 
 bool updateSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DSoil &mySoil, QString &errorStr)
 {
-    QSqlQuery qry(dbSoil);
     if (soilCode.isEmpty())
     {
         errorStr = "soilCode missing";
         return false;
     }
 
+    QSqlDatabase db(dbSoil);
+    QSqlQuery qry(db);
+
     // check slopeStability
     bool isSlopeStability = false;
-    qry.prepare("SELECT * FROM horizons WHERE soil_code = :soil_code");
-    qry.bindValue(":soil_code", soilCode);
-    qry.exec();
-    QList<QString> fieldList = getFields(qry);
-    if (fieldList.contains("effective_cohesion") && fieldList.contains("friction_angle"))
+    if (qry.exec("SELECT * FROM horizons LIMIT 1"))
     {
-        isSlopeStability = true;
+        QList<QString> fieldList = getFields(qry);
+        if (fieldList.contains("effective_cohesion") && fieldList.contains("friction_angle"))
+        {
+            isSlopeStability = true;
+        }
     }
 
+    const bool hasTx = db.transaction();
+
     // delete all row from table horizons of soil:soilCode
-    qry.prepare( "DELETE FROM horizons WHERE soil_code = :soil_code");
+    qry.prepare("DELETE FROM horizons WHERE soil_code = :soil_code");
     qry.bindValue(":soil_code", soilCode);
 
-    if( !qry.exec() )
+    if (! qry.exec())
     {
         errorStr = qry.lastError().text();
+        if (hasTx) db.rollback();
         return false;
+    }
+
+    if (mySoil.nrHorizons() == 0)
+    {
+        if (hasTx) db.commit();
+        return true;
     }
 
     // insert new rows
     if (isSlopeStability)
     {
-        qry.prepare( "INSERT INTO horizons (soil_code, horizon_nr, upper_depth, lower_depth, coarse_fragment, organic_matter,"
-                " sand, silt, clay, bulk_density, theta_sat, k_sat, effective_cohesion, friction_angle)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" );
+        qry.prepare("INSERT INTO horizons (soil_code, horizon_nr, upper_depth, lower_depth, coarse_fragment, organic_matter,"
+                    " sand, silt, clay, bulk_density, theta_sat, k_sat, effective_cohesion, friction_angle)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     }
     else
     {
-        qry.prepare( "INSERT INTO horizons (soil_code, horizon_nr, upper_depth, lower_depth, coarse_fragment, organic_matter,"
+        qry.prepare("INSERT INTO horizons (soil_code, horizon_nr, upper_depth, lower_depth, coarse_fragment, organic_matter,"
                     " sand, silt, clay, bulk_density, theta_sat, k_sat)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" );
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     }
 
     QVariantList soil_code;
@@ -552,50 +596,50 @@ bool updateSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::C
     QVariantList effective_cohesion;
     QVariantList friction_angle;
 
-    for (int i=0; i < mySoil.nrHorizons(); i++)
+    for (int i = 0; i < mySoil.nrHorizons(); i++)
     {
         soil_code << soilCode;
-        horizon_nr << i+1;
+        horizon_nr << i + 1;
         upper_depth << mySoil.horizon[i].dbData.upperDepth;
         lower_depth << mySoil.horizon[i].dbData.lowerDepth;
         sand << mySoil.horizon[i].dbData.sand;
         silt << mySoil.horizon[i].dbData.silt;
         clay << mySoil.horizon[i].dbData.clay;
 
-        if (mySoil.horizon[i].dbData.coarseFragments != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.coarseFragments, NODATA))
             coarse_fragment << mySoil.horizon[i].dbData.coarseFragments;
         else
-            coarse_fragment << "";
+            coarse_fragment << QVariant();
 
-        if (mySoil.horizon[i].dbData.organicMatter != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.organicMatter, NODATA))
             organic_matter << mySoil.horizon[i].dbData.organicMatter;
         else
-            organic_matter << "";
+            organic_matter << QVariant();
 
-        if (mySoil.horizon[i].dbData.bulkDensity != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.bulkDensity, NODATA))
             bulk_density << mySoil.horizon[i].dbData.bulkDensity;
         else
-            bulk_density << "";
+            bulk_density << QVariant();
 
-        if (mySoil.horizon[i].dbData.thetaSat != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.thetaSat, NODATA))
             theta_sat << mySoil.horizon[i].dbData.thetaSat;
         else
-            theta_sat << "";
+            theta_sat << QVariant();
 
-        if (mySoil.horizon[i].dbData.kSat != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.kSat, NODATA))
             k_sat << mySoil.horizon[i].dbData.kSat;
         else
-            k_sat << "";
+            k_sat << QVariant();
 
-        if (mySoil.horizon[i].dbData.effectiveCohesion != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.effectiveCohesion, NODATA))
             effective_cohesion << mySoil.horizon[i].dbData.effectiveCohesion;
         else
-            effective_cohesion << "";
+            effective_cohesion << QVariant();
 
-        if (mySoil.horizon[i].dbData.frictionAngle != NODATA)
+        if (! isEqual(mySoil.horizon[i].dbData.frictionAngle, NODATA))
             friction_angle << mySoil.horizon[i].dbData.frictionAngle;
         else
-            friction_angle << "";
+            friction_angle << QVariant();
     }
 
     qry.addBindValue(soil_code);
@@ -616,47 +660,70 @@ bool updateSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::C
         qry.addBindValue(friction_angle);
     }
 
-    if( !qry.execBatch() )
+    if (! qry.execBatch())
     {
         errorStr = qry.lastError().text();
+        if (hasTx) db.rollback();
         return false;
     }
-    else
-        return true;
+
+    if (hasTx && ! db.commit())
+    {
+        errorStr = db.lastError().text();
+        db.rollback();
+        return false;
+    }
+
+    return true;
 }
 
 
 bool updateWaterRetentionData(QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DSoil &mySoil, int horizonNr, QString &errorStr)
 {
-    QSqlQuery qry(dbSoil);
     if (soilCode.isEmpty())
     {
         errorStr = "soilCode missing";
         return false;
     }
 
-    // delete all row from table horizons of soil:soilCode
-    qry.prepare( "DELETE FROM water_retention WHERE soil_code = :soil_code AND horizon_nr = :horizon_nr");
-    qry.bindValue(":soil_code", soilCode);
-    qry.bindValue(":horizon_nr", horizonNr);
-
-    if( !qry.exec() )
+    if (horizonNr < 1 || horizonNr > mySoil.nrHorizons())
     {
-        errorStr = qry.lastError().text();
+        errorStr = "Invalid horizonNr: " + QString::number(horizonNr);
         return false;
     }
 
+    const bool hasTx = dbSoil.transaction();
+    QSqlQuery qry(dbSoil);
+
+    // delete rows from table water_retention of soil:soilCode and horizonNr
+    qry.prepare("DELETE FROM water_retention WHERE soil_code = :soil_code AND horizon_nr = :horizon_nr");
+    qry.bindValue(":soil_code", soilCode);
+    qry.bindValue(":horizon_nr", horizonNr);
+
+    if (! qry.exec())
+    {
+        errorStr = qry.lastError().text();
+        if (hasTx) dbSoil.rollback();
+        return false;
+    }
+
+    unsigned int horizon_index = unsigned(horizonNr - 1);
+    if (mySoil.horizon[horizon_index].dbData.waterRetention.empty())
+    {
+        if (hasTx) dbSoil.commit();
+        return true;
+    }
+
     // insert new rows
-    qry.prepare( "INSERT INTO water_retention (soil_code, horizon_nr, water_potential, water_content)"
-                                              " VALUES (?, ?, ?, ?)" );
+    qry.prepare("INSERT INTO water_retention (soil_code, horizon_nr, water_potential, water_content)"
+                " VALUES (?, ?, ?, ?)");
 
     QVariantList soil_code;
     QVariantList horizon_nr;
     QVariantList water_potential;
     QVariantList water_content;
 
-    unsigned int horizon_index = unsigned(horizonNr-1);
-    for (unsigned int i=0; i < mySoil.horizon[horizon_index].dbData.waterRetention.size(); i++)
+    for (unsigned int i = 0; i < mySoil.horizon[horizon_index].dbData.waterRetention.size(); i++)
     {
         soil_code << soilCode;
         horizon_nr << horizonNr;
@@ -669,13 +736,21 @@ bool updateWaterRetentionData(QSqlDatabase &dbSoil, const QString &soilCode, soi
     qry.addBindValue(water_potential);
     qry.addBindValue(water_content);
 
-    if( !qry.execBatch() )
+    if (! qry.execBatch())
     {
         errorStr = qry.lastError().text();
+        if (hasTx) dbSoil.rollback();
         return false;
     }
-    else
-        return true;
+
+    if (hasTx && ! dbSoil.commit())
+    {
+        errorStr = dbSoil.lastError().text();
+        dbSoil.rollback();
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -698,13 +773,13 @@ bool insertSoilData(QSqlDatabase &dbSoil, int soilID, const QString &soilCode, c
         return false;
     }
 
-    qry.prepare( "INSERT INTO soils (id_soil, soil_code, name, info) VALUES (:id_soil, :soil_code, :name, :info)" );
+    qry.prepare("INSERT INTO soils (id_soil, soil_code, name, info) VALUES (:id_soil, :soil_code, :name, :info)");
     qry.bindValue(":id_soil", soilID);
     qry.bindValue(":soil_code", soilCode);
     qry.bindValue(":name", soilName);
     qry.bindValue(":info", soilInfo);
 
-    if( !qry.exec() )
+    if (! qry.exec())
     {
         errorStr = "Insert new soil failed:\n" + qry.lastError().text();
         return false;
@@ -716,30 +791,46 @@ bool insertSoilData(QSqlDatabase &dbSoil, int soilID, const QString &soilCode, c
 
 bool deleteSoilData(QSqlDatabase &dbSoil, const QString &soilCode, QString &errorStr)
 {
-    QSqlQuery qry(dbSoil);
     if (soilCode.isEmpty())
     {
         errorStr = "soilCode missing";
         return false;
     }
 
+    const bool hasTx = dbSoil.transaction();
+    QSqlQuery qry(dbSoil);
+
+    // delete water_retention rows if table exists
+    qry.prepare("DELETE FROM water_retention WHERE soil_code = :soil_code");
+    qry.bindValue(":soil_code", soilCode);
+    qry.exec();
+
     // delete all row from table horizons of soil:soilCode
-    qry.prepare( "DELETE FROM horizons WHERE soil_code = :soil_code");
+    qry.prepare("DELETE FROM horizons WHERE soil_code = :soil_code");
     qry.bindValue(":soil_code", soilCode);
 
-    if( !qry.exec() )
+    if (! qry.exec())
     {
         errorStr = qry.lastError().text();
+        if (hasTx) dbSoil.rollback();
         return false;
     }
 
     // delete all row from table soils of soil:soilCode
-    qry.prepare( "DELETE FROM soils WHERE soil_code = :soil_code");
+    qry.prepare("DELETE FROM soils WHERE soil_code = :soil_code");
     qry.bindValue(":soil_code", soilCode);
 
-    if( !qry.exec() )
+    if (! qry.exec())
     {
         errorStr = qry.lastError().text();
+        if (hasTx) dbSoil.rollback();
+        return false;
+    }
+
+    if (hasTx && ! dbSoil.commit())
+    {
+        errorStr = dbSoil.lastError().text();
+        dbSoil.rollback();
         return false;
     }
 
@@ -750,16 +841,18 @@ bool deleteSoilData(QSqlDatabase &dbSoil, const QString &soilCode, QString &erro
 QString getIdSoilString(const QSqlDatabase &dbSoil, int idSoilNumber, QString &errorStr)
 {
     errorStr = "";
-    QString queryString = "SELECT * FROM soils WHERE id_soil='" + QString::number(idSoilNumber) +"'";
+    QSqlQuery query(dbSoil);
+    query.prepare("SELECT soil_code FROM soils WHERE id_soil = :id_soil");
+    query.bindValue(":id_soil", idSoilNumber);
 
-    QSqlQuery query = dbSoil.exec(queryString);
-    query.last();
-
-    if (! query.isValid())
+    if (! query.exec())
     {
         errorStr = query.lastError().text();
         return "";
     }
+
+    if (! query.next())
+        return "";
 
     QString idSoilStr;
     getValue(query.value("soil_code"), &idSoilStr);
@@ -771,18 +864,23 @@ QString getIdSoilString(const QSqlDatabase &dbSoil, int idSoilNumber, QString &e
 int getIdSoilNumeric(const QSqlDatabase &dbSoil, QString soilCode, QString &errorStr)
 {
     errorStr = "";
-    QString queryString = "SELECT * FROM soils WHERE soil_code=" + soilCode;
+    if (soilCode.isEmpty())
+        return NODATA;
 
-    QSqlQuery query = dbSoil.exec(queryString);
-    query.last();
+    QSqlQuery query(dbSoil);
+    query.prepare("SELECT id_soil FROM soils WHERE soil_code = :soil_code");
+    query.bindValue(":soil_code", soilCode);
 
-    if (! query.isValid())
+    if (! query.exec())
     {
         errorStr = query.lastError().text();
         return NODATA;
     }
 
-    int idSoilNumeric;
+    if (! query.next())
+        return NODATA;
+
+    int idSoilNumeric = NODATA;
     getValue(query.value("id_soil"), &idSoilNumeric);
 
     return idSoilNumeric;
@@ -791,16 +889,17 @@ int getIdSoilNumeric(const QSqlDatabase &dbSoil, QString soilCode, QString &erro
 
 bool getSoilList(const QSqlDatabase &dbSoil, QList<QString> &soilList, QString &errorStr)
 {
-    // query soil list
     QString queryString = "SELECT DISTINCT soil_code FROM soils ORDER BY soil_code";
-    QSqlQuery query = dbSoil.exec(queryString);
+    QSqlQuery query(dbSoil);
 
-    query.first();
-    if (! query.isValid())
+    if (! query.exec(queryString))
     {
         errorStr = query.lastError().text();
         return false;
     }
+
+    if (! query.first())
+        return false;
 
     QString soilCode;
     do
@@ -822,11 +921,17 @@ bool loadAllSoils(const QString &dbSoilName, std::vector <soil::Crit3DSoil> &soi
                   std::vector<soil::Crit3DGeotechnicsClass> &geotechnicsClassList,
                   const soil::Crit3DFittingOptions &fittingOptions, QString &errorStr)
 {
-    QSqlDatabase dbSoil;
-    if (! openDbSoil(dbSoilName, dbSoil, errorStr)) return false;
+    QString connectionName;
+    bool result = false;
+    {
+        QSqlDatabase dbSoil;
+        if (! openDbSoil(dbSoilName, dbSoil, errorStr)) return false;
 
-    bool result = loadAllSoils(dbSoil, soilList, textureClassList, geotechnicsClassList, fittingOptions, errorStr);
-    dbSoil.close();
+        connectionName = dbSoil.connectionName();
+        result = loadAllSoils(dbSoil, soilList, textureClassList, geotechnicsClassList, fittingOptions, errorStr);
+        dbSoil.close();
+    }
+    QSqlDatabase::removeDatabase(connectionName);
 
     return result;
 }
@@ -842,16 +947,16 @@ bool loadAllSoils(const QSqlDatabase &dbSoil, std::vector <soil::Crit3DSoil> &so
     if (! loadVanGenuchtenParameters(dbSoil, textureClassList, errorStr))
         return false;
 
-    // geotechnics table is not mandatory
+    // geotechnics and driessen tables are not mandatory
+    loadDriessenParameters(dbSoil, textureClassList, errorStr);
     loadGeotechnicsParameters(dbSoil, geotechnicsClassList, errorStr);
     errorStr = "";
 
     // query soil list
     QString queryString = "SELECT id_soil, soil_code, name FROM soils";
-    QSqlQuery query = dbSoil.exec(queryString);
+    QSqlQuery query(dbSoil);
 
-    query.first();
-    if (! query.isValid())
+    if (! query.exec(queryString) || ! query.first())
     {
         errorStr = query.lastError().text();
         return false;
@@ -888,8 +993,8 @@ bool loadAllSoils(const QSqlDatabase &dbSoil, std::vector <soil::Crit3DSoil> &so
 
     if (soilList.size() == 0)
     {
-       errorStr += "\nMissing soil properties";
-       return false;
+        errorStr += "\nMissing soil properties";
+        return false;
     }
     else if (wrongSoilsStr != "")
     {
