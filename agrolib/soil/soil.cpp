@@ -4,9 +4,6 @@
     \copyright 2016 Fausto Tomei, Gabriele Antolini,
     Alberto Pistocchi, Marco Bittelli, Antonio Volta, Laura Costantini
 
-    You should have received a copy of the GNU General Public License
-    along with Nome-Programma.  If not, see <http://www.gnu.org/licenses/>.
-
     This file is part of CRITERIA3D.
     CRITERIA3D has been developed under contract issued by A.R.P.A. Emilia-Romagna
 
@@ -550,7 +547,7 @@ namespace soil
      * corrected for organic matter above the reference value (Hamamoto et al., 2012)
      * \return total porosity, or NODATA if refThetaS is missing
      */
-    double estimateRefTotalPorosity(const Crit3DHorizon &horizon)
+    static double estimateRefTotalPorosity(const Crit3DHorizon &horizon)
     {
         const double refThetaS = horizon.vanGenuchten.refThetaS;
         if (isEqual(refThetaS, NODATA))
@@ -656,7 +653,7 @@ namespace soil
      * \param textureClass: USDA texture class (1 = sand ... 12 = clay)
      * \return delta, or NODATA if textureClass is out of range
      */
-    double getAssoulineDelta(int textureClass)
+    static double getAssoulineDelta(int textureClass)
     {
         // delta per USDA class, interpolated from ranges in Assouline (2006):
         // sand 4-6 (calibrated sand: 5), loamy soils 2-4; clay classes extrapolated
@@ -1428,6 +1425,7 @@ namespace soil
                                   horizon.texture.classUSCS < int(geotechnicsClassList.size());
 
         // parameters for slope stability
+        horizon.effectiveCohesion = NODATA;
         if (!isEqual(horizon.dbData.effectiveCohesion, NODATA))
         {
             horizon.effectiveCohesion = horizon.dbData.effectiveCohesion;
@@ -1437,6 +1435,7 @@ namespace soil
             horizon.effectiveCohesion = geotechnicsClassList[horizon.texture.classUSCS].effectiveCohesion;
         }
 
+        horizon.frictionAngle = NODATA;
         if (!isEqual(horizon.dbData.frictionAngle, NODATA))
         {
             horizon.frictionAngle = horizon.dbData.frictionAngle;
