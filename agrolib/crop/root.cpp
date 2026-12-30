@@ -269,7 +269,7 @@ namespace root
         if (nrUpperLayersWithoutRoot + nrLayersWithRoot > totalLayers)
             return false;
 
-        shapeFactor = std::clamp(shapeFactor, 1.0, 2.0);
+        shapeFactor = std::clamp(shapeFactor, 0.0, 2.0);
 
         std::vector<double> lunette(nrLayersWithRoot);
         std::vector<double> lunetteDensity(nrLayersWithRoot * 2);

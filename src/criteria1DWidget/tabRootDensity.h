@@ -39,6 +39,7 @@
         QBarSet *set;
         QValueAxis *axisX;
         QBarCategoryAxis *axisY;
+        QValueAxis *axisDepth;
         QList<QString> categories;
         Callout *m_tooltip;
     };

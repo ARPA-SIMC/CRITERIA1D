@@ -4,6 +4,8 @@
 #include "criteria1DProject.h"
 #include "meteoPoint.h"
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <QBarSet>
 
@@ -19,10 +21,14 @@ TabRootDensity::TabRootDensity()
     m_currentDateEdit = new QDateEdit;
     m_slider = new QSlider(Qt::Horizontal);
     m_slider->setMinimum(1);
-    QDate middleDate(m_currentDateEdit->date().year(),06,30);
-    m_slider->setMaximum(QDate(middleDate.year(),12,31).dayOfYear());
-    m_slider->setValue(middleDate.dayOfYear());
-    m_currentDateEdit->setDate(middleDate);
+
+    int currentYear = m_currentDateEdit->date().year();
+    m_slider->setMaximum(QDate(currentYear, 12, 31).dayOfYear());
+
+    QDate halfyear(currentYear, 06, 30);
+    m_slider->setValue(halfyear.dayOfYear());
+    m_currentDateEdit->setDate(halfyear);
+
     m_currentDateEdit->setDisplayFormat("MMM dd");
     m_currentDateEdit->setMaximumWidth(this->width()/5);
     m_yearComboBox.addItem(QString::number(QDate::currentDate().year()));
@@ -41,23 +47,34 @@ TabRootDensity::TabRootDensity()
     axisY = new QBarCategoryAxis();
 
     axisX->setTitleText("Root density [%]");
-    axisX->setRange(0,2.2);
-    axisX->setTickCount(12);
+    axisX->setRange(0, 2);
+    axisX->setTickCount(5);
     axisX->setLabelFormat("%.1f");
     chart->addAxis(axisX, Qt::AlignBottom);
     seriesRootDensity->attachAxis(axisX);
 
-    axisY->setTitleText("Depth [m]");
-
-    double i = 1.95;
-    while (i > 0)
+    // asse a categorie: posiziona le barre, ma non è visibile
+    const double step = 0.02;
+    for (int i = 99; i >= 0; i--)
     {
-        categories.append(QString::number(i, 'f', 2));
-        i = i-0.1;
+        categories.append(QString::number((i + 0.5) * step, 'f', 2));
     }
     axisY->append(categories);
     chart->addAxis(axisY, Qt::AlignLeft);
     seriesRootDensity->attachAxis(axisY);
+    axisY->setVisible(false);
+
+    // asse visibile delle profondità: una tacca ogni 10 cm
+    // (non va collegato alla serie)
+    axisDepth = new QValueAxis();
+    axisDepth->setTitleText("Depth [m]");
+    axisDepth->setLabelFormat("%.1f");
+    axisDepth->setReverse(true);
+    axisDepth->setRange(0, 2);
+    axisDepth->setTickCount(21);
+    chart->addAxis(axisDepth, Qt::AlignLeft);
+
+    seriesRootDensity->setBarWidth(1.0);   // barre contigue
 
     chart->legend()->setVisible(false);
     m_nrLayers = 0;
@@ -97,6 +114,8 @@ void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firs
     m_year = m_yearComboBox.currentText().toInt();
     m_yearComboBox.blockSignals(false);
 
+    m_slider->blockSignals(true);
+    m_currentDateEdit->blockSignals(true);
     if (m_year == lastMeteoDate.year())
     {
         m_slider->setMaximum(lastMeteoDate.dayOfYear());
@@ -104,11 +123,11 @@ void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firs
     }
     else
     {
-        QDate middleDate(m_currentDateEdit->date().year(), 06, 30);
-        QDate lastDate(m_year,12,31);
-        m_slider->setMaximum(lastDate.dayOfYear());
-        m_currentDateEdit->setDate(middleDate);
+        m_slider->setMaximum(QDate(m_year, 12, 31).dayOfYear());
+        m_currentDateEdit->setDate(QDate(m_year, 6, 30));           // half year
     }
+    m_currentDateEdit->blockSignals(false);
+    m_slider->blockSignals(false);
 
     double totalSoilDepth = 0;
     if (m_nrLayers > 0) totalSoilDepth = myProject.myCase.soilLayers[m_nrLayers-1].depth
@@ -117,25 +136,24 @@ void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firs
     axisY->clear();
     categories.clear();
     m_depthLayers.clear();
-    double i = totalSoilDepth-0.05;
-    while (i >= 0)
-    {
-        categories.append(QString::number(i, 'f', 2));
-        i = i-0.1;
-    }
 
-    double n = totalSoilDepth/0.02;
-    double value;
-    for (int i = n; i>0; i--)
-    {
-        value = (i-1)*0.02 + 0.01;
-        m_depthLayers.append(value);
-    }
+    // stesso passo per valori e categorie, dal fondo alla superficie (max 2 m)
+    const double step = 0.02;           // [m]
+    const double maxDepth = 2.0;        // [m]
 
+    // profondità arrotondata ai 10 cm superiori, per avere tacche regolari
+    const int nrTicks = std::max(1, int(std::ceil(std::min(totalSoilDepth, maxDepth) / 0.1 - 1e-6)));
+    const int nrValues = nrTicks * 5;
+    for (int i = nrValues - 1; i >= 0; i--)
+    {
+        const double depth = (i + 0.5) * step;
+        m_depthLayers.append(depth);
+        categories.append(QString::number(depth, 'f', 2));
+    }
     axisY->append(categories);
 
-    int currentDoy = 1;
-    m_crop.initialize(myProject.myCase.meteoPoint.latitude, m_nrLayers, totalSoilDepth, currentDoy);
+    axisDepth->setRange(0, nrTicks * 0.1);
+    axisDepth->setTickCount(nrTicks + 1);
 
     updateRootDensity();
 }
@@ -144,6 +162,9 @@ void TabRootDensity::computeRootDensity(const Crit1DProject &myProject, int firs
 void TabRootDensity::on_actionChooseYear(const QString &myYear)
 {
     m_year = myYear.toInt();
+
+    m_slider->blockSignals(true);
+    m_currentDateEdit->blockSignals(true);
     if (m_year == m_lastMeteoDate.year())
     {
         m_slider->setMaximum(m_lastMeteoDate.dayOfYear());
@@ -151,11 +172,11 @@ void TabRootDensity::on_actionChooseYear(const QString &myYear)
     }
     else
     {
-        QDate middleDate(m_currentDateEdit->date().year(),06,30);
-        QDate lastDate(m_year,12,31);
-        m_slider->setMaximum(lastDate.dayOfYear());
-        m_currentDateEdit->setDate(middleDate);
+        m_slider->setMaximum(QDate(m_year, 12, 31).dayOfYear());
+        m_currentDateEdit->setDate(QDate(m_year, 6, 30));
     }
+    m_currentDateEdit->blockSignals(false);
+    m_slider->blockSignals(false);
 
     updateRootDensity();
 }
@@ -174,19 +195,19 @@ void TabRootDensity::updateDate()
 
 void TabRootDensity::updateRootDensity()
 {
-    const QDate newDate(m_year,m_currentDateEdit->date().month(),m_currentDateEdit->date().day());
+    const QDate newDate(m_year, m_currentDateEdit->date().month(), m_currentDateEdit->date().day());
     if (newDate > m_lastMeteoDate)
     {
         m_currentDateEdit->setDate(m_lastMeteoDate);
         return;
     }
 
+    if (m_nrLayers == 0)
+        return;
+
     m_slider->blockSignals(true);
     m_slider->setValue(newDate.dayOfYear());
     m_slider->blockSignals(false);
-
-    if (m_nrLayers == 0)
-        return;
 
     if (set != nullptr)
     {
@@ -194,6 +215,11 @@ void TabRootDensity::updateRootDensity()
         set = nullptr;
     }
     auto newSet = std::make_unique<QBarSet>("");
+    newSet->setPen(Qt::NoPen);
+    newSet->setBrush(QColor(Qt::blue));
+
+    const double totalSoilDepth = m_layers[m_nrLayers-1].depth + m_layers[m_nrLayers-1].thickness / 2;
+    m_crop.initialize(m_meteoPoint.latitude, m_nrLayers, totalSoilDepth, 1);
 
     std::string errorStr;
     const int prevYear = m_year - 1;
@@ -218,26 +244,25 @@ void TabRootDensity::updateRootDensity()
         {
             for (int i = 0; i < m_depthLayers.size(); i++)
             {
-                if (m_depthLayers[i] <= 2)
-                {
-                    const int layerIndex = getSoilLayerIndex(m_layers, m_depthLayers[i]);
-                    if (layerIndex != NODATA)
-                    {
-                        const double rootDensity = m_crop.roots.rootDensity[layerIndex] * 100;
-                        *newSet << rootDensity;
+                double rootDensity = 0;
+                const int layerIndex = getSoilLayerIndex(m_layers, m_depthLayers[i]);
+                if (layerIndex != NODATA)
+                    rootDensity = m_crop.roots.rootDensity[layerIndex] * 100;
 
-                        maxRootDensity = std::max(maxRootDensity, rootDensity);
-                    }
-                }
+                // aggiunge sempre un valore, per restare allineato alle categorie
+                *newSet << rootDensity;
+                maxRootDensity = std::max(maxRootDensity, rootDensity);
             }
         }
     }
 
     set = newSet.release();
     seriesRootDensity->append(set);
-    seriesRootDensity->attachAxis(axisX);
-    seriesRootDensity->attachAxis(axisY);
-    axisX->setRange(0, maxRootDensity > 0.0 ? maxRootDensity : 1.0);
+
+    // massimo arrotondato all'intero superiore
+    const int maxX = std::max(1, int(std::ceil(maxRootDensity - 1e-6)));
+    axisX->setRange(0, maxX);
+    axisX->setTickCount(11);
 }
 
 
